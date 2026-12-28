@@ -1,0 +1,118 @@
+'use strict';
+/* Pure training maths: reading a Hevy export, scoring workouts, and comparing them with food. Times are epoch ms.
+   workout = {id, start, end, title, type, from: 'hevy'|'phone', sets?: [{ex, kg, reps, warm}]} */
+const HOUR = 3600000;
+
+function parseCsv(text) {
+  const rows = [], s = text.replace(/^\uFEFF/, '');
+  let row = [], cell = '', q = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c !== '"') cell += c; else if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; row.push(cell); cell = ''; if (row.length > 1 || row[0]) rows.push(row); row = []; }
+    else cell += c;
+  }
+  row.push(cell);
+  if (row.length > 1 || row[0]) rows.push(row);
+  return rows;
+}
+const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+/** "28 Dec 2026, 18:05", "Dec 28, 2026, 6:05 PM" or ISO, read as local time. */
+function hevyTime(s) {
+  let m = /^(\d{1,2}) ([a-z]{3})[a-z]*\.? (\d{4}),? +(\d{1,2}):(\d\d)/i.exec(s), h, mi, d, mo, y;
+  if (m) [, d, mo, y, h, mi] = m;
+  else if ((m = /^([a-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4}),? +(\d{1,2}):(\d\d) ?(am|pm)?/i.exec(s))) { [, mo, d, y, h, mi] = m; if (m[6]) h = h % 12 + (/pm/i.test(m[6]) ? 12 : 0); }
+  if (!m) { m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(s); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).getTime() : NaN; }
+  mo = MONTHS.indexOf(mo.toLowerCase());
+  return mo < 0 ? NaN : new Date(+y, mo, +d, +h, +mi).getTime();
+}
+/** Workouts from Hevy's "Export workouts" file, or null if it isn't one. */
+function parseHevy(text) {
+  const rows = parseCsv(text), head = (rows.shift() || []).map(h => h.trim().toLowerCase()), at = n => head.indexOf(n);
+  const [T, S, E, X, R, K] = ['title', 'start_time', 'end_time', 'exercise_title', 'reps', 'set_type'].map(at), kg = at('weight_kg'), lb = at('weight_lbs');
+  if (S < 0 || X < 0 || R < 0 || (kg < 0 && lb < 0)) return null;
+  const by = {}, num = v => (v === undefined || v.trim() === '' || !isFinite(+v) ? null : +v);
+  let unread = 0;
+  for (const r of rows) {
+    const start = hevyTime((r[S] || '').trim()), end = hevyTime((r[E] || '').trim());
+    if (!isFinite(start)) { unread++; continue; }
+    const w = by[start] || (by[start] = {id: 'hevy-' + start, start, end: end > start ? end : start + HOUR, title: r[T] || 'Workout', type: 'strength', from: 'hevy', sets: []});
+    const load = kg >= 0 ? num(r[kg]) : num(r[lb]) === null ? null : num(r[lb]) * 0.45359237;
+    w.sets.push({ex: r[X], kg: load === null ? null : Math.round(load * 100) / 100, reps: num(r[R]), warm: /warm/i.test(r[K] || '')});
+  }
+  return {list: Object.values(by).sort((a, b) => a.start - b.start), unread};
+}
+
+const overlap = (a, b) => Math.abs(a.start - b.start) < HOUR / 2 || (a.start < b.end && b.start < a.end);
+/** Adds workouts without doubling up. A Hevy export has the weights, so it replaces the phone's copy of the same session. */
+function mergeWorkouts(old, more) {
+  const out = [...old];
+  for (const w of more) {
+    const i = out.findIndex(x => x.id === w.id || overlap(x, w));
+    if (i < 0) out.push(w); else if (w.sets || !out[i].sets) out[i] = w;
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+const volume = w => (w.sets || []).filter(s => !s.warm && s.kg && s.reps).reduce((t, s) => t + s.kg * s.reps, 0);
+
+/** Best effort per exercise: estimated one-rep max (Epley), or plain reps for bodyweight work. */
+function bests(w) {
+  const b = {};
+  for (const s of w.sets || []) if (!s.warm && s.reps > 0) { const v = s.kg > 0 ? (s.reps <= 15 ? s.kg * (1 + s.reps / 30) : 0) : s.reps, k = s.ex + (s.kg > 0 ? '' : ' (reps)'); if (v > (b[k] || 0)) b[k] = v; }
+  return b;
+}
+/** Each workout against the same person's last three goes at the same exercises. {id: +0.03} means 3% better. */
+function performance(list) {
+  const past = {}, out = {};
+  for (const w of list) {
+    const gains = [];
+    for (const [k, v] of Object.entries(bests(w))) {
+      const p = past[k] || (past[k] = []);
+      if (p.length) gains.push(v / (p.reduce((s, x) => s + x, 0) / p.length) - 1);
+      p.push(v);
+      if (p.length > 3) p.shift();
+    }
+    if (gains.length) out[w.id] = gains.reduce((s, x) => s + x, 0) / gains.length;
+  }
+  return out;
+}
+
+/** What was eaten before a workout. meals = [{t, energy_kcal, carbs_g, protein_g}]. Null if too little was logged to say. */
+function fuel(w, meals) {
+  const day = meals.filter(m => m.t < w.start && m.t >= w.start - 24 * HOUR), near = day.filter(m => m.t >= w.start - 4 * HOUR), sum = (a, k) => a.reduce((s, m) => s + m[k], 0);
+  if (day.length < 2) return null;
+  const real = day.filter(m => m.energy_kcal >= 100);
+  return {carbs4: sum(near, 'carbs_g'), kcal4: sum(near, 'energy_kcal'), kcal24: sum(day, 'energy_kcal'), since: real.length ? (w.start - Math.max(...real.map(m => m.t))) / HOUR : null};
+}
+
+const FACTORS = [{k: 'carbs4', name: 'Carbs in the 4 hours before'}, {k: 'kcal24', name: 'Calories in the 24 hours before'}, {k: 'since', name: 'Hours since your last meal'}];
+const NEED = 8;
+function ranks(a) { const s = [...a].sort((x, y) => x - y); return a.map(v => (s.indexOf(v) + s.lastIndexOf(v)) / 2); }
+function corr(a, b) {
+  const m = x => x.reduce((s, v) => s + v, 0) / x.length, ma = m(a), mb = m(b);
+  let ab = 0, aa = 0, bb = 0;
+  a.forEach((v, i) => { ab += (v - ma) * (b[i] - mb); aa += (v - ma) ** 2; bb += (b[i] - mb) ** 2; });
+  return aa && bb ? ab / Math.sqrt(aa * bb) : 0;
+}
+/** Does food go with better workouts? pairs = [{perf, fuel}]. Shuffles the data to see how often chance alone looks this strong. */
+function foodLinks(pairs) {
+  return FACTORS.map(f => {
+    const p = pairs.filter(x => x.fuel && x.fuel[f.k] !== null);
+    if (p.length < NEED) return {...f, n: p.length, level: 'wait'};
+    const a = ranks(p.map(x => x.fuel[f.k])), b = ranks(p.map(x => x.perf)), r = corr(a, b), mix = [...b];
+    let seed = 7, hits = 0;
+    for (let i = 0; i < 2000; i++) {
+      for (let j = mix.length - 1; j > 0; j--) { seed = (seed * 1103515245 + 12345) % 2147483648; const k = Math.floor(seed / 2147483648 * (j + 1)); [mix[j], mix[k]] = [mix[k], mix[j]]; }
+      if (Math.abs(corr(a, mix)) >= Math.abs(r) - 1e-9) hits++;
+    }
+    const chance = hits / 2000, s = [...p].sort((x, y) => x.fuel[f.k] - y.fuel[f.k]), half = Math.floor(s.length / 2), avg = (x, g) => x.reduce((t, v) => t + g(v), 0) / x.length;
+    const lo = s.slice(0, half), hi = s.slice(-half);
+    // Three things are tested at once, so each needs stronger evidence.
+    return {...f, n: p.length, r, chance, level: chance < 0.017 ? 'clear' : chance < 0.1 ? 'hint' : 'none',
+      low: {at: avg(lo, x => x.fuel[f.k]), perf: avg(lo, x => x.perf)}, high: {at: avg(hi, x => x.fuel[f.k]), perf: avg(hi, x => x.perf)}};
+  });
+}
+
+if (typeof module !== 'undefined') module.exports = {parseCsv, hevyTime, parseHevy, mergeWorkouts, volume, performance, fuel, foodLinks, NEED};

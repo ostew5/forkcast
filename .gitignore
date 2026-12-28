@@ -1,0 +1,6 @@
+*.keystore
+*.jks
+*key*.txt
+dist/
+test/*.png
+__pycache__/

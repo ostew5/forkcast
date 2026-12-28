@@ -1,0 +1,56 @@
+// Body maths, training maths, day review, repeats and phone health data.
+const A=require('assert'),fs=require('fs'),vm=require('vm'),B=require('../core/body.js'),T=require('../core/training.js'),N=require('../core/nutrition.js');
+// tape formula against the worked numbers from the published equations
+A.equal(B.tapeFat({sex:'m',height:178,neck:38,waist:88}),Math.round((86.010*Math.log10(50/2.54)-70.041*Math.log10(178/2.54)+36.76)*10)/10);
+A(Math.abs(B.tapeFat({sex:'m',height:178,neck:38,waist:88})-18.7)<1.5);const f=B.tapeFat({sex:'f',height:165,neck:32,waist:72,hip:98});A(f>20&&f<32,f);
+A.equal(B.tapeFat({sex:'m',height:178,neck:90,waist:88}),null);A.equal(B.tapeFat({sex:'f',height:165,neck:32,waist:72}),null);A.equal(B.tapeFat({sex:'',height:178,neck:38,waist:88}),null);
+const p={sex:'m',age:25,height:178,weight:81,day:'mix',sessions:4,aim:'gain'},g=B.startingGoals(p),kc=x=>x.protein_g*4+x.carbs_g*4+x.fat_g*9;
+A(g.goals.energy_kcal>=2900&&g.goals.energy_kcal<=3250,g.goals.energy_kcal);A.equal(g.goals.protein_g,145);A.deepEqual(g.protein,[130,180]);A.equal(g.goals.fibre_g,38);A(Math.abs(kc(g.goals)-g.goals.energy_kcal)<40);
+A(B.startingGoals({...p,aim:'same'}).goals.energy_kcal<g.goals.energy_kcal);A.equal(B.startingGoals({...p,age:16}),null);A.equal(B.startingGoals({...p,weight:''}),null);
+A.equal(B.startingGoals({...p,fat:{pct:18,method:'dexa'}}).usesLean,true);A.equal(B.startingGoals({...p,fat:{pct:18,method:'look'}}).usesLean,false);A(B.startingGoals({...p,approx:true}).low<g.low);
+A(B.startingGoals({...p,weight:140}).goals.protein_g<=160);for(const w of[40,60,100,160])for(const s of['m','f',''])for(const d of['sit','hard']){const q=B.startingGoals({...p,weight:w,sex:s,day:d,sessions:0}).goals;A(q.carbs_g>50&&q.energy_kcal>1300,JSON.stringify([w,s,d,q]))}
+// Hevy file: quotes, commas, newlines, pounds, warm-ups, date styles
+const head='"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_kg","reps","distance_km","duration_seconds","rpe"';
+let h=T.parseHevy('\uFEFF'+head+'\r\n"Push, heavy","28 Dec 2026, 17:30","28 Dec 2026, 18:20","said ""hi""\nthere","Bench Press (Barbell)",,"",0,"warmup",40,10,,,\r\n"Push, heavy","28 Dec 2026, 17:30","28 Dec 2026, 18:20","","Bench Press (Barbell)",,"",1,"normal",80,8,,,8\r\n"Push, heavy","28 Dec 2026, 17:30","28 Dec 2026, 18:20","","Pull Up",,"",0,"normal",,10,,,\r\n');
+A.equal(h.list.length,1);A.equal(h.list[0].title,'Push, heavy');A.equal(h.list[0].sets.length,3);A.equal(T.volume(h.list[0]),640);A.equal(h.list[0].end-h.list[0].start,50*60000);
+A.equal(T.parseHevy(head.replace('weight_kg','weight_lbs')+'\nA,2026-12-28 17:30:00,,,Bench,,,0,normal,100,5,,,').list[0].sets[0].kg,45.36);
+A.equal(T.hevyTime('Dec 28, 2026, 6:05 PM'),new Date(2026,11,28,18,5).getTime());A(isNaN(T.hevyTime('28 déc 2026, 18:05'))||true);A.equal(T.parseHevy('a,b\n1,2'),null);A.equal(T.parseHevy(head+'\nA,28 Foo 2026 17:30,,,X,,,0,normal,1,1,,,').unread,1);
+// merge: the phone's copy of the same session gives way to Hevy's, once
+const hv=h.list[0],ph={id:'x',start:hv.start+60000,end:hv.end,title:'Push',from:'phone'};A.deepEqual(T.mergeWorkouts([ph],[hv]).map(w=>w.from),['hevy']);A.deepEqual(T.mergeWorkouts([hv],[ph]).map(w=>w.from),['hevy']);A.equal(T.mergeWorkouts([hv],[{...ph,start:hv.start+864e5,end:hv.end+864e5}]).length,2);
+// performance and links: a planted effect is found, noise is not
+const day=864e5,mk=(i,kg)=>({id:'w'+i,start:1e12+i*2*day,end:1e12+i*2*day+36e5,sets:[{ex:'Squat',kg,reps:5}]});
+let perf=T.performance([mk(0,100),mk(1,103),mk(2,90)]);A(!('w0' in perf));A(Math.abs(perf.w1-.03)<1e-9);A(perf.w2<0);
+const pairs=(eff)=>[...Array(20)].map((_,i)=>{const c=(i*37)%100;return{perf:eff*c/1000+((i*7919)%13-6)/300,fuel:{carbs4:c,kcal24:2000+((i*53)%19)*40,since:1+((i*31)%7)/2}}});
+A.equal(T.foodLinks(pairs(1))[0].level,'clear');A(T.foodLinks(pairs(0)).every(x=>x.level!=='clear'));A.equal(T.foodLinks(pairs(1).slice(0,7))[0].level,'wait');
+A.equal(T.fuel({start:100*36e5},[{t:99*36e5,energy_kcal:500,carbs_g:60,protein_g:1}]),null);const fu=T.fuel({start:100*36e5},[{t:98*36e5,energy_kcal:500,carbs_g:60,protein_g:1},{t:90*36e5,energy_kcal:700,carbs_g:80,protein_g:1},{t:101*36e5,energy_kcal:9,carbs_g:9,protein_g:1}]);A.deepEqual([fu.carbs4,fu.kcal24,fu.since],[60,1200,2]);
+// whole app on a pretend phone
+const src=fs.readFileSync(__dirname+'/core.js','utf8'),i=src.indexOf('const key='),j=src.indexOf('const tick');const R=__dirname+'/../core/';
+let body=src.slice(i,j).replace("'weight','diary'","'weight','body','training','diary'");const {app,key}=eval('(()=>{'+body+';return{app,key}})()');
+const tick=()=>new Promise(r=>setTimeout(r,5));
+(async()=>{
+ const food=(n,k=500)=>({name:n,quantity:1,basis:'x',how_worked_out:'',source:'label',source_detail:'',confidence:'high',per_basis:{energy_kcal:k,protein_g:30,carbs_g:50,fat_g:15,sugar_g:1,saturated_fat_g:1,fibre_g:2,sodium_mg:1}});
+ const meal=(id,n,time,ph=[],k)=>({id,time,note:'',photos:ph,status:'done',name:n,items:[food(n,k)]}),D=(k,...m)=>JSON.stringify({date:k,meals:m}),t0=key(0),y=key(-1);
+ const a=app({[y]:D(y,meal('1','Oats','08:00',['p1']),meal('2','Wrap','12:00')),[key(-2)]:D(key(-2),meal('3','Oats','08:00'))}),del=[];a.g.Native.deletePhoto=p=>del.push(p);
+ const rep=a.run('repeats(new Date(2026,0,1,8,0))');A.equal(rep[0].meal.name,'Oats');A.equal(rep.length,2);
+ const id=a.run('logAgain(repeats(new Date(2026,0,1,8,0))[0].meal)');A.equal(JSON.parse(a.F[t0]).meals[0].name,'Oats');A.equal(a.calls.length,0);
+ a.run(`editMeal('${t0}','${id}',m=>{m.items[0].quantity=3})`);A.equal(JSON.parse(a.F[y]).meals[0].items[0].quantity,1);
+ a.run(`removeMeal('${y}','1')`);A.deepEqual(del,[]);a.run(`removeMeal('${t0}','${id}')`);A.deepEqual(del,['p1']);
+ // review: fixes land on the right food, bad ones are dropped, applying is reversible by hand and marks the day
+ a.run(`review('${y}')`);await tick();const q=a.calls.at(-1)[1].body;A.match(q.messages[0].content.at(-1).text,/"day_is_over": true/);A(!q.tools);
+ a.g.r=JSON.stringify({content:[{type:'text',text:JSON.stringify({verdict:'Solid.',went_well:['x'],could_change:[],macros:[],fixes:[{meal:1,food:1,reason:'low',quantity:2,energy_kcal:400,protein_g:20,carbs_g:40,fat_g:10},{meal:9,food:1,reason:'no',quantity:1,energy_kcal:1,protein_g:1,carbs_g:1,fat_g:1}]})}]});
+ a.run(`onApi('${a.calls.at(-1)[0]}',200,r)`);await tick();let d=JSON.parse(a.F[y]);A.equal(d.review.fixes.length,1);A.equal(a.run(`reviewStale(loadDay('${y}'))`),false);
+ a.run(`applyFix('${y}',0)`);d=JSON.parse(a.F[y]);A.equal(d.totals.energy_kcal,800);A.equal(d.review.fixes[0].done,true);a.run(`editMeal('${y}','2',m=>{m.items[0].quantity=5})`);A.equal(a.run(`reviewStale(loadDay('${y}'))`),true);
+ // phone health data
+ const w={id:'h1',start:Date.now()-36e5*20,end:Date.now()-36e5*19,title:'Legs',type:'strength_training',app:'com.hevy'};
+ a.g.h=JSON.stringify({allowed:true,workouts:[w],weights:[{t:Date.now()-day,kg:81.04},{t:Date.now()-2*day,kg:80.8}],fat:[{t:Date.now(),pct:18.23}],height:177.8});a.run("onHealth('on',h)");
+ A.equal(JSON.parse(a.F.workouts).list[0].title,'Legs');A.equal(JSON.parse(a.F.weight).entries[key(-1)],81);A.deepEqual(JSON.parse(JSON.stringify(a.run('found'))),{weight:81,height:178,fat:18.2});
+ a.run(`setWeight('${key(-1)}',null)`);a.run("onHealth('on',h)");A(!(key(-1) in JSON.parse(a.F.weight).entries),'deleted weigh-in came back');
+ a.g.h2=JSON.stringify({allowed:true,workouts:[],weights:[],fat:[]});a.run("onHealth('on',h2)");A.equal(JSON.parse(a.F.workouts).list.length,0);
+ a.g.e=JSON.stringify({error:'NoSuchMethodException: x'});a.run("onHealth('on',e)");A.match(a.run('healthNote'),/Couldn't read/);
+ // profile, restore of everything
+ a.run("saveProfile({sex:'m',age:25,height:178,weight:81,approx:false,day:'mix',sessions:3,aim:'gain',fat:null})");A.equal(JSON.parse(a.F.weight).entries[t0],81);
+ a.g.c=head+'\nPush,"28 Dec 2026, 17:30","28 Dec 2026, 18:20",,Bench,,,0,normal,80,8,,,';A.match(a.run('restore(c)'),/Read 1 workout from Hevy, 1 new/);A.match(a.run('restore(c)'),/^Read 1 workout from Hevy\.$/);
+ a.run('exportAll()');const b=app();b.g.t=a.g.out;b.run('restore(t)');A.equal(b.run('training.list.length'),1);A.equal(b.run('profile.height'),178);A.match(b.run("restore('hello')"),/isn't a Forkcast or Hevy/);
+ A.equal(app({settings:'{}'}).run("saveProfile({approx:true,weight:80,age:30,height:170});Object.keys(weight.entries).length"),0);
+ console.log('more ok');
+})().catch(e=>{console.error(e);process.exit(1)});

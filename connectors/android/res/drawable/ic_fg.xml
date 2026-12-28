@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo: a fork whose tines rise like a chart. build.py draws the same shape for the web icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M39,42v11 M49,36.5v16.5 M59,31v22 M69,25.5v27.5"/>
+  <path android:fillColor="#FFFFFFFF" android:pathData="M36.5,50h35v4C71.5,63 62,66 57.5,69h-7C46,66 36.5,63 36.5,54z"/>
+  <path android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M54,66v16"/>
+</vector>

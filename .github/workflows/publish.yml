@@ -1,0 +1,57 @@
+# One codebase, two apps. Every push to main tests it, publishes the website, and builds the Android app.
+# The website needs: Settings > Pages > Source: GitHub Actions
+# The Android app needs a secret called ANDROID_KEYSTORE: the signing key as base64. Without it, that part is skipped.
+name: Publish
+on:
+  push: {branches: [main]}
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: publish, cancel-in-progress: false}
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: for t in connectors logic logic2 core more; do node test/$t.js; done
+        env: {TZ: Australia/Brisbane}
+
+  website:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions: {pages: write, id-token: write}
+    environment: {name: github-pages, url: '${{ steps.deploy.outputs.page_url }}'}
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update -q && sudo apt-get install -yq python3-pil
+      - run: /usr/bin/python3 build.py web
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with: {path: dist/web}
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+  android:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the signing key
+        id: key
+        env: {KEY: '${{ secrets.ANDROID_KEYSTORE }}'}
+        run: |
+          if [ -z "$KEY" ]; then echo "::notice::No ANDROID_KEYSTORE secret yet, so the Android app was not built."; exit 0; fi
+          printf %s "$KEY" | tr -d '[:space:]' | base64 -d > servings.keystore
+          echo "ok=1" >> "$GITHUB_OUTPUT"
+      - if: steps.key.outputs.ok
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
+          python3 build.py android
+      # A new version number in version.json makes a new release. Otherwise the APK is only checked.
+      - if: steps.key.outputs.ok
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          v="v$(python3 -c 'import json; print(json.load(open("version.json"))["name"])')"
+          if gh release view "$v" >/dev/null 2>&1; then echo "::notice::$v is already released. Raise version.json to publish a new one."; exit 0; fi
+          gh release create "$v" dist/Forkcast.apk --target "$GITHUB_SHA" --title "Forkcast ${v#v}" --notes "Download Forkcast.apk and install it over your current version. Your diary stays."

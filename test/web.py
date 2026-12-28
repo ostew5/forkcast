@@ -1,0 +1,65 @@
+import asyncio,json,http.server,threading,functools,os,re,shutil
+from playwright.async_api import async_playwright
+R=__import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))); W='/tmp/pages'; shutil.rmtree(W,ignore_errors=True); os.makedirs(W); shutil.copytree(R+'/dist/web',W+'/servings')
+class H(http.server.SimpleHTTPRequestHandler):
+  def log_message(s,*a): pass
+srv=http.server.ThreadingHTTPServer(('127.0.0.1',8765),functools.partial(H,directory=W)); threading.Thread(target=srv.serve_forever,daemon=True).start()
+U='http://127.0.0.1:8765/servings/'
+item=dict(name='Weet-Bix',count_seen=4,how_worked_out='4 on the plate',basis='1 biscuit (15 g)',quantity=4,energy=224,energy_unit='kJ',protein_g=1.9,carbs_g=10,fat_g=.2,saturated_fat_g=.1,sugar_g=.4,fibre_g=1.7,sodium_mg=41,source='label',source_detail='Photo 2',confidence='high')
+seen=[]
+async def until(g,js):
+  for _ in range(80):
+    if await g.evaluate(js): return
+    await asyncio.sleep(.1)
+  raise AssertionError('never: '+js)
+async def main():
+  async with async_playwright() as p:
+    b=await p.chromium.launch(args=['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'])
+    c=await b.new_context(viewport=dict(width=384,height=780),device_scale_factor=2,permissions=['camera'],locale='en-AU',timezone_id='Australia/Brisbane',accept_downloads=True)
+    async def api(r):
+      if r.request.method=='OPTIONS': return await r.fulfill(status=200,headers={'access-control-allow-origin':'*','access-control-allow-headers':'*'})
+      j=r.request.post_data_json; seen.append((r.request.headers,j)); plan='ideas' in j['output_config']['format']['schema']['properties']
+      o=dict(summary='You need protein.',foods_seen=['eggs'],problem='',ideas=[dict(title='Egg Scramble',portions=['3 eggs'],how='Scramble.',why='Quick protein.',to_buy=[],energy_kcal=300,protein_g=24,carbs_g=2,fat_g=21,fibre_g=0)]) if plan else dict(meal_name='Weet-Bix Stack',description='Four Weet-Bix',items=[item],meal_photo=1,creatine_g=None,problem='')
+      await r.fulfill(status=200,headers={'access-control-allow-origin':'*'},json=dict(stop_reason='end_turn',usage={},content=[dict(type='text',text=json.dumps(o))]))
+    await c.route('https://api.anthropic.com/**',api)
+    g=await c.new_page(); E=[]
+    def hook(g): g.on('pageerror',lambda e:E.append('page '+str(e))); g.on('console',lambda m:E.append(m.text) if m.type=='error' else None)
+    hook(g); await g.goto(U); await g.wait_for_selector('text=Your aim'); await g.click('text=Skip'); await g.wait_for_selector('text=Set up')
+    await g.fill('input[type=password]','sk-ant-secret123'); await g.click('text=Save key'); await g.fill('#protein_g','150'); await g.fill('#energy_kcal','2800'); await g.click('h1')
+    await g.click('[data-tab=camera]'); await until(g,"document.querySelector('#video').videoWidth>0"); await g.wait_for_timeout(300)
+    await g.click('#shutter'); await until(g,"!document.querySelector('#shutter').disabled"); await g.click('#shutter'); await until(g,"document.querySelectorAll('#thumbs img').length==2")
+    await g.fill('#cnote','I ate 4'); await g.screenshot(path='test/w1.png'); await g.click('#clog')
+    await g.wait_for_selector('text=Weet-Bix Stack'); h,j=seen[0]; con=j['messages'][0]['content']
+    assert h['x-api-key']=='sk-ant-secret123' and h['anthropic-dangerous-direct-browser-access']=='true'; assert [x['type'] for x in con]==['text','image','text','image','text'] and con[1]['source']['data'].startswith('/9j/')
+    assert not await g.evaluate("document.querySelector('#video').srcObject")
+    async def pics(): return await g.eval_on_selector_all('#app img','x=>x.map(i=>i.complete&&i.naturalWidth>0)')
+    await g.wait_for_timeout(400); a=await pics(); assert a and all(a),a; await g.screenshot(path='test/w2.png')
+    # key is not stored readable
+    raw=await g.evaluate("""async()=>{const d=await dbReady;const o={};for(const s of['data','vault'])o[s]=await new Promise(r=>{const q=d.transaction(s).objectStore(s).getAll();q.onsuccess=()=>r(q.result)});let ex='no';try{await crypto.subtle.exportKey('raw',await secret());ex='yes'}catch(e){}
+      return {ls:JSON.stringify(localStorage),data:JSON.stringify(o.data),v:o.vault.map(x=>x.data?new TextDecoder('latin1').decode(x.data):'').join(''),ex}}"""); assert 'sk-ant' not in raw['ls']+raw['data']+raw['v'] and raw['ex']=='no'
+    # back button closes a sheet, stays in the app
+    await g.click('.meal >> text=Weet-Bix Stack'); await g.wait_for_selector('.sheet'); await g.go_back(); await g.wait_for_timeout(100); assert not await g.locator('.sheet').count() and g.url==U
+    await g.click('.meal >> text=Weet-Bix Stack'); await g.click('.sheet [aria-label=Back]'); await g.wait_for_timeout(150); assert not await g.locator('.sheet').count(); assert not await g.evaluate('!!(history.state&&history.state.sheet)')
+    # ideas
+    await g.click('text=What should I eat? >> visible=true'); await g.wait_for_timeout(200); assert await g.inner_text('#clog')=='Ask'; await g.click('#clog'); await g.wait_for_selector('.sheet >> text=Egg Scramble'); await g.click('text=I ate this'); await g.go_back()
+    # offline reload: opens on camera, diary kept, photos still show
+    srv.shutdown(); srv.server_close(); await g.reload(); await until(g,"document.querySelector('#video').videoWidth>0"); await g.click('[data-tab=feed]'); await g.wait_for_selector('text=Egg Scramble'); await g.wait_for_timeout(500); a=await pics(); assert a and all(a),a; await g.screenshot(path='test/w3.png'); print('offline ok')
+    # second tab sees changes
+    k=await c.new_page(); hook(k); await k.goto(U+'?open=diary'); await k.wait_for_selector('.creatine'); await k.click('.creatine'); await k.wait_for_timeout(100); await g.click('[data-tab=diary]'); assert await g.is_visible('text=5 g taken'); await k.close()
+    await g.fill('#kg','81.2'); await g.press('#kg','Enter'); await g.wait_for_timeout(50); assert await g.is_visible('text=81.2 kg today')
+    # export, wipe, restore
+    await g.click('[data-tab=goals]')
+    async with g.expect_download() as d: await g.click('text=Export everything')
+    f=await (await d.value).path(); x=json.load(open(f)); assert len(x['days'])==1 and x['weight'] and 'sk-ant' not in json.dumps(x); shutil.copy(f,'/tmp/e.json')
+    c2=await b.new_context(service_workers='allow'); 
+    s2=http.server.ThreadingHTTPServer(('127.0.0.1',8766),functools.partial(H,directory=W)); threading.Thread(target=s2.serve_forever,daemon=True).start()
+    q=await c2.new_page(); hook(q); await q.goto('http://127.0.0.1:8766/servings/'); await q.click('text=Skip'); await q.wait_for_selector('text=Set up'); await q.fill('input[type=password]','sk-ant-x'); await q.click('text=Save key'); await q.set_input_files('#fjson','/tmp/e.json'); await q.wait_for_selector('text=Restored 2 entries and 1 weigh-in')
+    # camera refused
+    c3=await b.new_context(); r=await c3.new_page(); await r.goto('http://127.0.0.1:8766/servings/'); await r.click('text=Skip'); await r.wait_for_selector('text=Set up'); await r.evaluate("()=>{navigator.mediaDevices.getUserMedia=()=>Promise.reject(Object.assign(new Error('x'),{name:'NotAllowedError'}))}"); await r.click('[data-tab=camera]'); await r.wait_for_selector('text=Camera access is off')
+    for w,hh in((320,568),(384,780),(1024,1366)):
+      await g.set_viewport_size(dict(width=w,height=hh))
+      for t in('diary','stats','goals','camera'): await g.click(f'[data-tab={t}]'); await g.wait_for_timeout(60); assert await g.evaluate('document.documentElement.scrollWidth')<=w,(w,t)
+    # installable
+    cdp=await c2.new_cdp_session(q); m=await cdp.send('Page.getAppManifest'); print('manifest errors',m['errors']); print('install',(await cdp.send('Page.getInstallabilityErrors')))
+    print('errors',E); print('crash',await g.evaluate('Native.crash()'))
+asyncio.run(main())

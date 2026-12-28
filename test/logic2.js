@@ -1,0 +1,21 @@
+globalThis.x=0;const S=require('../core/stats.js'),N=require('../core/nutrition.js'),A=require('assert');
+const day=(date,k,p,h='12:00',c)=>({date,creatine:c,meals:[{time:h,items:[{name:'Food',quantity:1,per_basis:{energy_kcal:k,protein_g:p,carbs_g:100,fat_g:50}}]}]});
+A.equal(S.score('reach',75,150,null),.5);A.equal(S.score('reach',200,150,null),1);A.equal(S.score('target',2000,2000,null),1);A.equal(S.score('target',2100,2000,null),1);A(Math.abs(S.score('target',3000,2000,null)-.55)<1e-9);A(Math.abs(S.score('target',1000,2000,null)-.55)<1e-9);
+A.equal(S.score('limit',10,50,.5),1);A.equal(S.score('limit',75,50,null),.5);A.equal(S.score('reach',0,150,0),1);A.equal(S.score('target',0,2000,0),1);
+const d=[day('2026-12-21',2000,150,'19:00',5),day('2026-12-22',1000,75,'19:00')];
+const r=S.track(d,{goals:{energy_kcal:2000,protein_g:150},creatine:5});A.deepEqual(r.map(x=>x.hits),[1,1,1]);A.equal(r[1].avg,112.5);A.equal(r[2].score,.5);A.deepEqual(S.track([],{goals:{protein_g:1},creatine:5}),[]);
+A.equal(S.macroSplit(d).reduce((s,x)=>s+x.share,0).toFixed(6),'1.000000');A.equal(S.sources(d,'protein_g')[0].v,225);
+const p=n=>n-1;A.equal(S.streak(10,p,x=>[8,9].includes(x)),2);A.equal(S.streak(10,p,x=>[8,9,10].includes(x)),3);A.equal(S.streak(10,p,()=>false),0);
+const c=N.clean({meal_name:'',items:[],creatine_g:5,problem:''},0,[]);A.equal(c.name,'Creatine');A.throws(()=>N.clean({items:[],creatine_g:null,problem:'dark'},0,[]),/dark/);
+const st=N.paceStatus({energy_kcal:481,protein_g:19,carbs_g:72,fat_g:10,fibre_g:12,sugar_g:16,saturated_fat_g:5,sodium_mg:840},{energy_kcal:2800,protein_g:150,fibre_g:10,sodium_mg:2300},.5);
+A.equal(st.energy_kcal.needed_to_be_on_pace_now,919);A.equal(st.protein_g.needed_to_be_on_pace_now,56);A.equal(st.fibre_g.needed_to_be_on_pace_now,0);A.equal(st.sodium_mg.room_left_today,1460);A(!('goal' in st.protein_g)&&!('left' in st.protein_g));
+const pb=(k,p,c,f,s,sf)=>({per_basis:{energy_kcal:k,protein_g:p,carbs_g:c,fat_g:f,sugar_g:s,saturated_fat_g:sf}});
+A.deepEqual(N.faults(pb(107,3.7,20,.4,1,.1)),[]);A.equal(N.faults(pb(107,3.7,20,.4,45,.1)).length,1);A.equal(N.faults(pb(160,8,12,8.8,null,null)).length,0);A.equal(N.faults(pb(670,8,12,8.8,12,5)).length,1);A.equal(N.faults(pb(150,1.6,13,0,0,0)).length,0);A.equal(N.faults(pb(97,0,0,0,0,0)).length,0);A.equal(N.faults(pb(884,0,0,100,0,14)).length,0);
+(async()=>{
+const raw=s=>({name:'Cereal',count_seen:1,how_worked_out:'',basis:'30 g',quantity:1,energy:450,energy_unit:'kJ',protein_g:3,carbs_g:20,fat_g:1,saturated_fat_g:0,sugar_g:s,fibre_g:2,sodium_mg:80,source:'label',source_detail:'',confidence:'high'}),rep=s=>({status:200,body:JSON.stringify({content:[{type:'text',text:JSON.stringify({meal_name:'C',items:[raw(s)],problem:''})}]})}),o={model:'m',search:false,timezone:'x'},ml={photos:['a'],note:''};
+let n=0,r=await N.analyse(ml,o,async ({body:q})=>{n++;if(n===2){A.equal(q.messages.length,3);A(/sugar is higher/.test(q.messages[2].content[0].text))}return rep(n===1?40:4)});A.equal(n,2);A.equal(r.items[0].per_basis.sugar_g,4);
+n=0;r=await N.analyse(ml,o,async()=>{n++;return rep(40)});A.equal(n,2);A.equal(N.faults(r.items[0]).length,1);
+n=0;r=await N.analyse(ml,o,async()=>{n++;return n===1?rep(40):{status:500,body:'{}'}});A.equal(r.items[0].per_basis.sugar_g,40);
+n=0;await N.analyse(ml,o,async()=>{n++;return rep(4)});A.equal(n,1);
+const q=N.buildPlanRequest({photos:['a'],note:''},{x:1},'m');A(!q.tools);A(!/minimum|oneOf/.test(JSON.stringify(q)));
+await A.rejects(N.suggest({photos:[],note:''},{},'m',async()=>({status:200,body:JSON.stringify({content:[{type:'text',text:'{"ideas":[],"problem":""}'}]})})),/No ideas/);console.log('logic2 ok')})();
