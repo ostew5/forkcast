@@ -12,8 +12,8 @@ function Settings() {
     <h2>AI</h2><div class="card tight"><button class="f lk" onClick=${() => openSheet('ai')}><span class="l">${ep.name}<small class=${aiReady() ? '' : 'warn'}>${aiReady() ? `${modelName(ep.model)}${ep.smart && ep.smart !== ep.model ? `, and ${modelName(ep.smart)} for reviews` : ''}` : Native.hasKey(ep.id) || ep.keyless ? 'Pick a model' : 'Add an API key to read photos'}</small></span><${Icon} n="next" s=${18}/></button>
       <${Check} id="ws" name="Search the web when there's no label" about=${ep.search ? 'Each search costs a little extra' : "This service can't search the web"} on=${settings.search && ep.search} set=${search => saveSettings({search})}/></div>
     <h2>About you</h2>
-    <div class="card">${p ? html`<p>${[kg ? kilos(kg.v) : `${p.approx ? 'About ' : ''}${p.weight} kg`, `${p.height} cm`, fat && `${fat.v.method === 'look' ? 'roughly ' : ''}${fat.v.pct}% body fat`].filter(Boolean).join(', ')}</p>` : html`<p>Work out goals from your size, day and training.</p>`}
-      <button class="btn" style="background:var(--raise);margin-top:12px" onClick=${() => openSheet('setup')}>${p ? 'Update and redo my goals' : 'Work out my goals'}</button></div>
+    <div class="card">${p && p.age ? html`<p>${[kg ? kilos(kg.v) : `${p.approx ? 'About ' : ''}${p.weight} kg`, `${p.height} cm`, fat && `${fat.v.method === 'look' ? 'roughly ' : ''}${fat.v.pct}% body fat`].filter(Boolean).join(', ')}</p>` : html`<p>Work out goals from your size, day and training.</p>`}
+      <button class="btn" style="background:var(--raise);margin-top:12px" onClick=${() => openSheet('setup')}>${p && p.age ? 'Update and redo my goals' : 'Work out my goals'}</button></div>
     <h2>Daily goals</h2>
     <div class="card tight">${NUTRIENTS.map(n => html`<div class="f"><label for=${n.k}>${n.name}<small>${{target: 'Aim for', flex: 'Around, flexible', reach: 'At least', limit: 'No more than'}[n.kind]}</small></label>
       <input id=${n.k} key=${n.k + settings.kj} inputmode="decimal" placeholder="None" defaultValue=${shown(n)} onChange=${e => setGoal(n, e.target.value)}/><em>${n.k === 'energy_kcal' ? energyUnit() : n.unit}</em></div>`)}</div>

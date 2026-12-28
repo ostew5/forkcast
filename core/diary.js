@@ -418,7 +418,7 @@ function restore(text) {
   fresh(custom.list, data.exercises).forEach(addExercise);
   const okWorkout = w => w && w.id && isFinite(w.start) && isFinite(w.end);
   if (Array.isArray(data.workouts) && data.workouts.some(okWorkout)) saveTraining(mergeWorkouts(training.list, data.workouts.filter(okWorkout)));
-  if (data.profile && !profile) saveProfile({...data.profile, approx: true});
+  if (data.profile && !(profile && profile.age)) saveProfile({...data.profile, approx: true});
   if (data.goals && !Object.values(settings.goals).some(Boolean)) saveSettings({goals: data.goals});
   return added || kilos ? `Restored ${[added && `${added} ${added === 1 ? 'entry' : 'entries'}`, kilos && `${kilos} ${kilos === 1 ? 'check-in' : 'check-ins'}`].filter(Boolean).join(' and ')}.` : 'Everything in that file is already here.';
 }
