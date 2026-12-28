@@ -55,11 +55,11 @@ import org.json.JSONObject;
 /** The Android connector: native camera first, with the shared app (core/ and ui/, in a WebView) loading behind it. See core/connector.js for the contract. Also files, key storage and API calls. */
 public class MainActivity extends Activity implements Cam.Listener, CaptureScreen.Actions {
     private static final String ORIGIN = "https://servings.invalid/";
-    private static final int GALLERY = 2, EXPORT = 3, PERMISSION = 4, SPEECH = 5, IMPORT = 6, HEALTH = 7;
+    private static final int GALLERY = 2, EXPORT = 3, PERMISSION = 4, SPEECH = 5, IMPORT = 6, HEALTH = 7, NOTIFY = 8;
     private static final int MAX_EDGE = 2048;
     private static final long AWAY = 5 * 60 * 1000;
-    private static final String[] TABS = {"diary", "feed", "camera", "stats", "goals"}, NAMES = {"Today", "Feed", "Add", "Stats", "Goals"};
-    private static final int[] ICONS = {R.drawable.ic_diary, R.drawable.ic_feed, R.drawable.ic_camera, R.drawable.ic_stats, R.drawable.ic_goals};
+    private static final String[] TABS = {"diary", "train", "camera", "feed", "stats"}, NAMES = {"Today", "Train", "Add", "Feed", "Progress"};
+    private static final int[] ICONS = {R.drawable.ic_diary, R.drawable.ic_train, R.drawable.ic_camera, R.drawable.ic_feed, R.drawable.ic_stats};
 
     private WebView web;
     private FrameLayout stage;
@@ -71,7 +71,10 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
     private long healthAsked;
     private SharedPreferences prefs;
     private File data, photos;
-    private String exportText;
+    private byte[] exportData;
+    /** The live screen, if there is one, for the workout service to tell about logged sets. */
+    static MainActivity current;
+    static volatile boolean inFront;
     private volatile String tab = "camera";
     private boolean resumed, dictateToWeb;
     private long leftAt;
@@ -80,6 +83,7 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         saveCrashes();
+        current = this;
         vault = new KeyVault(this);
         health = new Health(this);
         prefs = getSharedPreferences("app", MODE_PRIVATE);
@@ -114,13 +118,29 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
         if (state != null) {
             ArrayList<String> kept = state.getStringArrayList("photos");
             capture.setMode(state.getBoolean("ask"));
+            if (state.getString("tag") != null) capture.compose(state.getString("tagTitle"), state.getString("tagDetail"), state.getString("tag"));
             if (kept != null) for (String id : kept) capture.add(id, thumb(id));
         }
-        String start = state != null ? state.getString("tab", "camera") : vault.has() ? "camera" : "goals";
+        String start = state != null ? state.getString("tab", "camera") : training() ? "train" : ready() ? "camera" : "diary";
         show(start);
         // Normally the first camera frame triggers this; the timer covers a missing or refused camera.
         stage.postDelayed(new Runnable() { @Override public void run() { loadWeb(); } }, 1200);
     }
+
+    /** Set up already, so open on the camera. */
+    private boolean ready() { return vault.any() || new File(data, "settings.json").exists(); }
+    private boolean training() { return WorkoutService.saved(this) != null; }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (!i.getBooleanExtra("workout", false)) return;
+        leftAt = 0;
+        show("train");
+        js("window.onWorkoutOpen&&onWorkoutOpen()");
+    }
+
+    /** Called by the workout service when a set is logged from its notification. */
+    void logged() { js("window.onLogged&&onLogged()"); }
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -200,6 +220,7 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        if (code == NOTIFY) { WorkoutService.refresh(this); return; }
         if (code != HEALTH) { updateCamera(); return; }
         // Android answers at once, without showing anything, after two refusals. Then only its settings can turn this on.
         if (!"on".equals(health.status()) && System.currentTimeMillis() - healthAsked < 700)
@@ -238,8 +259,9 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
 
     @Override protected void onResume() {
         super.onResume();
-        resumed = true;
-        if (leftAt > 0 && System.currentTimeMillis() - leftAt > AWAY && vault.has()) show("camera");
+        resumed = inFront = true;
+        WorkoutService.opened(this);
+        if (leftAt > 0 && System.currentTimeMillis() - leftAt > AWAY && ready() && !training()) show("camera");
         else updateCamera();
         leftAt = 0;
         js("window.onResumeApp&&onResumeApp()");
@@ -247,7 +269,7 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
 
     @Override protected void onPause() {
         super.onPause();
-        resumed = false;
+        resumed = inFront = false;
         leftAt = System.currentTimeMillis();
         updateCamera();
     }
@@ -257,9 +279,13 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
         b.putStringArrayList("photos", capture.photos);
         b.putString("tab", tab);
         b.putBoolean("ask", capture.asking());
+        b.putString("tag", capture.tag);
+        b.putString("tagTitle", capture.tagTitle.getText().toString());
+        b.putString("tagDetail", capture.tagDetail.getText().toString());
     }
 
     @Override protected void onDestroy() {
+        if (current == this) current = null;
         cam.destroy();
         io.shutdown();
         if (web != null) web.destroy();
@@ -271,12 +297,12 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
         web.evaluateJavascript("!!(window.onBack&&onBack())", new android.webkit.ValueCallback<String>() {
             @Override public void onReceiveValue(String handled) {
                 if ("true".equals(handled)) return;
-                if (vault.has()) { capture.setMode(false); show("camera"); } else moveTaskToBack(true);
+                if (ready()) { capture.setMode(false); show("camera"); } else moveTaskToBack(true);
             }
         });
     }
 
-    /** Keeps the last crash so it can be read under Goals. */
+    /** Keeps the last crash so it can be read in Settings. */
     private void saveCrashes() {
         final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
@@ -347,11 +373,11 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
     }
 
     /** Saved to disk first, so an entry survives even if the diary hasn't loaded yet. */
-    @Override public void log(ArrayList<String> ids, String note, boolean ask) {
+    @Override public void log(ArrayList<String> ids, String note, boolean ask, String tag) {
         synchronized (prefs) {
             try {
                 JSONArray q = new JSONArray(prefs.getString("queue", "[]"));
-                q.put(new JSONObject().put("photos", new JSONArray(ids)).put("note", note).put("ask", ask).put("at", System.currentTimeMillis()));
+                q.put(new JSONObject().put("photos", new JSONArray(ids)).put("note", note).put("ask", ask).put("at", System.currentTimeMillis()).put("tag", tag)); // a null tag is left out
                 prefs.edit().putString("queue", q.toString()).commit();
             } catch (org.json.JSONException e) { toast("Couldn't save that entry"); return; }
         }
@@ -447,7 +473,7 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
                 try {
                     if (code == EXPORT) {
                         OutputStream o = getContentResolver().openOutputStream(in.getData());
-                        try { o.write(exportText.getBytes("UTF-8")); } finally { o.close(); }
+                        try { o.write(exportData); } finally { o.close(); }
                         toast("Exported");
                         return;
                     }
@@ -523,51 +549,65 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
         try { o.write(b); o.getFD().sync(); } finally { o.close(); }
     }
 
-    /** Replaces {"type":"photo","id":...} blocks with real base64 image blocks. */
-    private void fillPhotos(JSONObject body) throws Exception {
-        JSONArray msgs = body.getJSONArray("messages");
-        for (int i = 0; i < msgs.length(); i++) {
-            JSONArray c = msgs.getJSONObject(i).optJSONArray("content");
-            for (int j = 0; c != null && j < c.length(); j++) {
-                JSONObject b = c.getJSONObject(j);
-                if (!"photo".equals(b.optString("type"))) continue;
-                String d = Base64.encodeToString(read(photo(b.getString("id"))), Base64.NO_WRAP);
-                c.put(j, new JSONObject().put("type", "image").put("source", new JSONObject()
-                        .put("type", "base64").put("media_type", "image/jpeg").put("data", d)));
-            }
+    /** Swaps "photo-base64:ID" and "photo-dataurl:ID" strings anywhere in the request for the pictures themselves. */
+    private Object fillPhotos(Object x) throws Exception {
+        if (x instanceof String) {
+            java.util.regex.Matcher m = PHOTO.matcher((String) x);
+            if (!m.matches()) return x;
+            return ("dataurl".equals(m.group(1)) ? "data:image/jpeg;base64," : "") + Base64.encodeToString(read(photo(m.group(2))), Base64.NO_WRAP);
         }
+        if (x instanceof JSONArray) { JSONArray a = (JSONArray) x; for (int i = 0; i < a.length(); i++) a.put(i, fillPhotos(a.get(i))); }
+        if (x instanceof JSONObject) {
+            JSONObject o = (JSONObject) x;
+            List<String> names = new ArrayList<String>();
+            for (java.util.Iterator<String> i = o.keys(); i.hasNext(); ) names.add(i.next());
+            for (String n : names) o.put(n, fillPhotos(o.get(n)));
+        }
+        return x;
     }
+    private static final java.util.regex.Pattern PHOTO = java.util.regex.Pattern.compile("photo-(base64|dataurl):([a-f0-9-]{36})");
+    /** Plain http only to this phone or the local network. The same rule as isLocalHost in core/providers.js. */
+    private static final String LOCAL = "(?i)localhost|\\[::1\\]|127\\.\\d+\\.\\d+\\.\\d+|10\\.\\d+\\.\\d+\\.\\d+|192\\.168\\.\\d+\\.\\d+|172\\.(1[6-9]|2\\d|3[01])\\.\\d+\\.\\d+|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d+\\.\\d+|[a-z0-9-]+\\.local";
 
     private void callApi(String id, String json) {
         int status = 0;
         String out;
         HttpURLConnection c = null;
         try {
-            String key = vault.get();
-            if (key == null) throw new IOException("nokey");
-            JSONObject req = new JSONObject(json), body = req.getJSONObject("body"), headers = req.getJSONObject("headers");
-            fillPhotos(body);
-            c = (HttpURLConnection) new URL("https://api.anthropic.com/v1/messages").openConnection();
-            c.setRequestMethod("POST");
+            JSONObject req = new JSONObject(json), body = req.optJSONObject("body"), headers = req.getJSONObject("headers"), auth = req.optJSONObject("auth");
+            URL url = new URL(req.getString("url"));
+            boolean secure = "https".equals(url.getProtocol());
+            if (!secure && !("http".equals(url.getProtocol()) && url.getHost().matches(LOCAL))) throw new IOException("Use https unless the server is on your own network");
+            String origin = url.getProtocol() + "://" + url.getHost().toLowerCase(java.util.Locale.ROOT) + (url.getPort() == -1 || url.getPort() == url.getDefaultPort() ? "" : ":" + url.getPort());
+            String key = auth == null ? null : vault.get(auth.getString("key"), origin);
+            if (auth != null && key == null) throw new IOException("nokey");
+            c = (HttpURLConnection) url.openConnection();
+            c.setInstanceFollowRedirects(false); // a redirect could carry the key somewhere else
+            c.setRequestMethod(req.optString("method", "POST"));
             c.setConnectTimeout(20000);
             c.setReadTimeout(240000);
-            c.setDoOutput(true);
             for (java.util.Iterator<String> i = headers.keys(); i.hasNext(); ) {
                 String h = i.next();
                 c.setRequestProperty(h, headers.getString(h));
             }
-            c.setRequestProperty("x-api-key", key); // the key only ever goes to the address above
-            byte[] b = body.toString().getBytes("UTF-8");
+            if (key != null) c.setRequestProperty(auth.getString("header"), auth.getString("prefix") + key);
+            if (body != null) {
+            c.setDoOutput(true);
+            byte[] b = fillPhotos(body).toString().getBytes("UTF-8");
             c.setFixedLengthStreamingMode(b.length);
             OutputStream o = c.getOutputStream();
             o.write(b);
             o.close();
+            }
             status = c.getResponseCode();
             InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream();
             out = in == null ? "" : new String(read(in), "UTF-8");
         } catch (java.net.UnknownHostException e) {
             status = 0;
             out = "offline";
+        } catch (java.net.ConnectException e) {
+            status = 0;
+            out = "Couldn't reach that server";
         } catch (java.net.SocketTimeoutException e) {
             status = 0;
             out = "timeout";
@@ -606,10 +646,10 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
             return a.toString();
         }
 
-        @JavascriptInterface public boolean hasKey() { return vault.has(); }
+        @JavascriptInterface public boolean hasKey(String id) { return vault.has(id); }
 
-        @JavascriptInterface public boolean setKey(String k) {
-            try { vault.set(k.trim()); return true; } catch (Exception e) { return false; }
+        @JavascriptInterface public boolean setKey(String id, String k, String origin) {
+            try { vault.set(id, k.trim(), origin); return true; } catch (Exception e) { return false; }
         }
 
         @JavascriptInterface public String country() { return java.util.Locale.getDefault().getCountry(); }
@@ -648,6 +688,24 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
             runOnUiThread(new Runnable() { @Override public void run() { capture.setMode(true); show("camera"); } });
         }
 
+        /** Opens the camera to log a suggestion. */
+        @JavascriptInterface public void compose(final String title, final String detail, final String tag) {
+            runOnUiThread(new Runnable() { @Override public void run() { capture.compose(title, detail, tag); show("camera"); } });
+        }
+
+        @JavascriptInterface public void workout(final String json) {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                if (!WorkoutService.update(MainActivity.this, json)) return;
+                // Android 13 and later ask before an app may show notifications. Asked once, when the first workout starts.
+                if (android.os.Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("notify", false) && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    prefs.edit().putBoolean("notify", true).apply();
+                    requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, NOTIFY);
+                }
+            } });
+        }
+
+        @JavascriptInterface public String takeLogged() { return WorkoutService.takeLogged(MainActivity.this); }
+
         @JavascriptInterface public String health() { return health.status(); }
 
         @JavascriptInterface public void healthAsk() {
@@ -682,9 +740,15 @@ public class MainActivity extends Activity implements Cam.Listener, CaptureScree
         }
 
         @JavascriptInterface public void export(String name, String json) {
-            exportText = json;
+            try { save(name, "application/json", json.getBytes("UTF-8")); } catch (IOException e) { toast("Couldn't export"); }
+        }
+
+        @JavascriptInterface public void exportFile(String name, String type, String base64) { save(name, type, Base64.decode(base64, Base64.DEFAULT)); }
+
+        private void save(String name, String type, byte[] bytes) {
+            exportData = bytes;
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.setType("application/json");
+            i.setType(type);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.putExtra(Intent.EXTRA_TITLE, name);
             open(i, EXPORT);

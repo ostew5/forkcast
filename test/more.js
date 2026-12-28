@@ -25,7 +25,7 @@ A.equal(T.foodLinks(pairs(1))[0].level,'clear');A(T.foodLinks(pairs(0)).every(x=
 A.equal(T.fuel({start:100*36e5},[{t:99*36e5,energy_kcal:500,carbs_g:60,protein_g:1}]),null);const fu=T.fuel({start:100*36e5},[{t:98*36e5,energy_kcal:500,carbs_g:60,protein_g:1},{t:90*36e5,energy_kcal:700,carbs_g:80,protein_g:1},{t:101*36e5,energy_kcal:9,carbs_g:9,protein_g:1}]);A.deepEqual([fu.carbs4,fu.kcal24,fu.since],[60,1200,2]);
 // whole app on a pretend phone
 const src=fs.readFileSync(__dirname+'/core.js','utf8'),i=src.indexOf('const key='),j=src.indexOf('const tick');const R=__dirname+'/../core/';
-let body=src.slice(i,j).replace("'weight','diary'","'weight','body','training','diary'");const {app,key}=eval('(()=>{'+body+';return{app,key}})()');
+let body=src.slice(i,j);const {app,key}=eval('(()=>{'+body+';return{app,key}})()');
 const tick=()=>new Promise(r=>setTimeout(r,5));
 (async()=>{
  const food=(n,k=500)=>({name:n,quantity:1,basis:'x',how_worked_out:'',source:'label',source_detail:'',confidence:'high',per_basis:{energy_kcal:k,protein_g:30,carbs_g:50,fat_g:15,sugar_g:1,saturated_fat_g:1,fibre_g:2,sodium_mg:1}});
@@ -43,14 +43,14 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
  // phone health data
  const w={id:'h1',start:Date.now()-36e5*20,end:Date.now()-36e5*19,title:'Legs',type:'strength_training',app:'com.hevy'};
  a.g.h=JSON.stringify({allowed:true,workouts:[w],weights:[{t:Date.now()-day,kg:81.04},{t:Date.now()-2*day,kg:80.8}],fat:[{t:Date.now(),pct:18.23}],height:177.8});a.run("onHealth('on',h)");
- A.equal(JSON.parse(a.F.workouts).list[0].title,'Legs');A.equal(JSON.parse(a.F.weight).entries[key(-1)],81);A.deepEqual(JSON.parse(JSON.stringify(a.run('found'))),{weight:81,height:178,fat:18.2});
- a.run(`setWeight('${key(-1)}',null)`);a.run("onHealth('on',h)");A(!(key(-1) in JSON.parse(a.F.weight).entries),'deleted weigh-in came back');
+ A.equal(JSON.parse(a.F.workouts).list[0].title,'Legs');A.equal(JSON.parse(a.F.body).days[key(-1)].kg,81);A.deepEqual(JSON.parse(JSON.stringify(a.run('found'))),{weight:81,height:178,fat:18.2});
+ a.run(`editBody('${key(-1)}',{kg:null})`);a.run("onHealth('on',h)");A(!(key(-1) in JSON.parse(a.F.body).days),'deleted weigh-in came back');
  a.g.h2=JSON.stringify({allowed:true,workouts:[],weights:[],fat:[]});a.run("onHealth('on',h2)");A.equal(JSON.parse(a.F.workouts).list.length,0);
  a.g.e=JSON.stringify({error:'NoSuchMethodException: x'});a.run("onHealth('on',e)");A.match(a.run('healthNote'),/Couldn't read/);
  // profile, restore of everything
- a.run("saveProfile({sex:'m',age:25,height:178,weight:81,approx:false,day:'mix',sessions:3,aim:'gain',fat:null})");A.equal(JSON.parse(a.F.weight).entries[t0],81);
+ a.run("saveProfile({sex:'m',age:25,height:178,weight:81,approx:false,day:'mix',sessions:3,aim:'gain',fat:null})");A.equal(JSON.parse(a.F.body).days[t0].kg,81);
  a.g.c=head+'\nPush,"28 Dec 2026, 17:30","28 Dec 2026, 18:20",,Bench,,,0,normal,80,8,,,';A.match(a.run('restore(c)'),/Read 1 workout from Hevy, 1 new/);A.match(a.run('restore(c)'),/^Read 1 workout from Hevy\.$/);
  a.run('exportAll()');const b=app();b.g.t=a.g.out;b.run('restore(t)');A.equal(b.run('training.list.length'),1);A.equal(b.run('profile.height'),178);A.match(b.run("restore('hello')"),/isn't a Forkcast or Hevy/);
- A.equal(app({settings:'{}'}).run("saveProfile({approx:true,weight:80,age:30,height:170});Object.keys(weight.entries).length"),0);
+ A.equal(app({settings:'{}'}).run("saveProfile({approx:true,weight:80,age:30,height:170});Object.keys(body.days).length"),0);
  console.log('more ok');
 })().catch(e=>{console.error(e);process.exit(1)});

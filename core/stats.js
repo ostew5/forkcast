@@ -10,9 +10,9 @@ function score(kind, have, goal, frac) {
   if (kind === 'limit') return have <= goal ? 1 : Math.max(0, 1 - (have - goal) / goal);
   const want = frac === null ? goal : goal * frac;
   if (kind === 'flex') return Math.max(0, 1 - Math.max(0, Math.abs(have - want) / (want || goal) - 0.3));
-  if (kind === 'reach') return want ? Math.min(1, have / want) : 1;
+  if (kind === 'reach') return want ? Math.min(1, have / (want * 0.9)) : 1;
   if (!want) return have <= goal ? 1 : 0;
-  return Math.max(0, 1 - Math.max(0, Math.abs(have - want) / want - 0.05));
+  return Math.max(0, 1 - Math.max(0, Math.abs(have - want) / want - 0.1));
 }
 
 /** One row per goal: average intake, average score, days on track. */

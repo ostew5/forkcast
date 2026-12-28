@@ -1,0 +1,82 @@
+// The workout tracker, body log, AI services, Excel file and data tables, with no screen.
+const A=require('assert'),fs=require('fs'),P=require('../core/providers.js'),W=require('../core/workout.js');
+const src=fs.readFileSync(__dirname+'/core.js','utf8'),i=src.indexOf('const key='),j=src.indexOf('const tick');const R=__dirname+'/../core/',vm=require('vm');
+const {app,key}=eval('(()=>{'+src.slice(i,j)+';return{app,key}})()'),tick=()=>new Promise(r=>setTimeout(r,5)),J=x=>JSON.parse(JSON.stringify(x));
+(async()=>{
+ // ---- upgrade from 1.4: weigh-ins, body fat, tape and flat workouts all carry over, and the old files are left alone
+ const D=864e5,old={weight:JSON.stringify({entries:{[key(-2)]:81.2,[key(-9)]:80.6},skip:{[key(-3)]:1}}),profile:JSON.stringify({sex:'m',age:24,height:178,weight:81,tape:{neck:38,waist:86},fatLog:{[key(-9)]:{pct:17,method:'tape'}}}),settings:JSON.stringify({goals:{energy_kcal:2800,protein_g:150}}),
+  workouts:JSON.stringify({list:[{id:'h',start:Date.now()-7*D,end:Date.now()-7*D+36e5,title:'Push',type:'strength',from:'hevy',sets:[{ex:'Bench Press (Barbell)',kg:40,reps:10,warm:true},{ex:'Bench Press (Barbell)',kg:80,reps:12,warm:false},{ex:'Bench Press (Barbell)',kg:80,reps:12,warm:false},{ex:'Plank',kg:null,reps:null,secs:60}]}]})};
+ const a=app(old),b=JSON.parse(a.F.body);A.equal(b.days[key(-2)].kg,81.2);A.deepEqual(b.days[key(-9)],{kg:80.6,approx:false,fat:{pct:17,method:'tape'},tape:{neck:38,waist:86}});A.equal(b.skip[key(-3)],1);A.equal(a.F.weight,old.weight);
+ a.run(`editBody('${key(0)}',{kg:85,approx:true,sleep:7.5,energy:4})`);A(!(key(0) in a.run('weights()')),'an approximate weight must not touch the trend');
+ a.run(`editBody('${key(0)}',{kg:null,approx:null,sleep:null,energy:null})`);A(!(key(0) in JSON.parse(a.F.body).days));
+ // ---- a workout, start to finish
+ a.run("startWorkout(null);saveActive({...active,blocks:[newBlock('Bench Press (Barbell)'),newBlock('Plank')]})");
+ A.deepEqual(J(a.run("active.blocks[0].sets.map(s=>s.type)")),['warmup','normal','normal']);const h=J(a.run('hintFor(active.blocks[0],1)'));A.equal(h.kg,80);A.equal(h.reps,12);
+ A.deepEqual(J(a.run("suggest1(lastTime(training.list,'Bench Press (Barbell)'),{},findExercise('Bench Press (Barbell)'))")),{kg:82.5,reps:8,up:true});
+ let w=JSON.parse(a.g.wo);A.equal(w.next.length,4);A.equal(w.next[0].set,'Warm-up 1 of 3');A.equal(w.next[1].plan,'80 kg × 12');A.equal(w.next[1].ok,true);A.equal(w.next[3].reps,false);A.equal(w.nudge,true);A.equal(w.minutes,3);
+ A.equal(a.run('logSet(0,0)'),true);A.equal(a.run('active.blocks[0].sets[0].kg'),40);A(a.run('active.restUntil')>Date.now()+110e3);A.equal(JSON.parse(a.g.wo).next.length,3);
+ // logged from the notification: as planned, with typed reps, with typed weight, and nonsense
+ a.g.logs=[{at:Date.now()-60000,said:'82.5 x 9'},{at:Date.now(),said:'10'}];a.run('onLogged()');A.deepEqual(J(a.run('active.blocks[0].sets.slice(1).map(s=>[s.kg,s.reps])')),[[82.5,9],[82.5,10]]);
+ a.g.logs=[{at:1,said:'what'}];a.run('onLogged()');A.equal(a.run('active.blocks[1].sets[0].done'),undefined);
+ for(const[t,v]of[['8',{reps:8}],['60kg x 8',{reps:8,kg:60}],['60,5 × 8 reps',{reps:8,kg:60.5}],['0',null],['',null],['x8',null]])A.deepEqual(J(a.run(`readReply(${JSON.stringify(t)})`)),v,t);
+ // survives the app being killed mid-workout
+ const a2=app(a.F);A.equal(a2.run('active.blocks[0].sets[2].reps'),10);
+ const id=a.run('finishWorkout(false)');A.equal(a.F.active,'null');A.equal(a.g.wo,'');const saved=JSON.parse(a.F.workouts).list.find(x=>x.id===id);A.equal(saved.blocks.length,1,'unticked sets are dropped');A.deepEqual(saved.records.map(r=>r.kind).sort(),['weight']);A.equal(a.run('startWorkout(null);finishWorkout()'),null);a.run('discardWorkout()');
+ // the first time an exercise is done isn't a record
+ A.deepEqual(W.records({blocks:[{ex:'New',sets:[{type:'normal',kg:50,reps:5}]}]},[]),[]);
+ // supersets take turns, and rest waits for the round to end
+ a.run("startWorkout({id:null,name:'SS',blocks:[{ex:'Bicep Curl (Dumbbell)',note:'',rest:90,ss:'A',sets:[{type:'normal',kg:12,reps:10},{type:'normal',kg:12,reps:10}]},{ex:'Triceps Pushdown',note:'',rest:90,ss:'A',sets:[{type:'normal',kg:20,reps:10},{type:'normal',kg:20,reps:10}]}]})");
+ A.deepEqual(JSON.parse(a.g.wo).next.map(n=>[n.exercise.split(' ')[0],n.rest]),[['Bicep',0],['Triceps',90],['Bicep',0],['Triceps',90]]);a.run('logSet(0,0)');A.equal(a.run('active.restUntil'),0);a.run('logSet(1,0)');A(a.run('active.restUntil')>0);
+ // editing an old workout keeps its times, and can't be started over a live one
+ A.equal(a.run(`editWorkout(training.list[0])`),false);a.run('discardWorkout()');const was=J(a.run('training.list[0]'));a.run('editWorkout(training.list[0]);setSet(0,1,{kg:85});finishWorkout()');const now=J(a.run('training.list[0]'));A.equal(now.id,was.id);A.equal(now.start,was.start);A.equal(now.end,was.end);A.equal(now.blocks[0].sets[1].kg,85);A.equal(now.blocks[0].sets[0].type,'warmup');A(!now.sets);
+ // plates, muscles, a deleted phone workout stays deleted
+ A.deepEqual(W.plates(100).each,[25,15]);A.equal(W.plates(61).short,1);A.equal(W.plates(15).under,true);A.deepEqual(W.plates(135,45,[45,35,25,10,5,2.5]).each,[45]);
+ A.deepEqual(J(a.run(`muscleSets([{start:5,blocks:[{ex:'Bench Press (Barbell)',sets:[{type:'warmup'},{type:'normal'},{type:'failure'}]}]}],0,9,findExercise)`)),{Chest:2,Triceps:1,Shoulders:1});
+ a.g.h=JSON.stringify({allowed:true,workouts:[{id:'p1',start:Date.now()-3*D,end:Date.now()-3*D+36e5,title:'Run',type:'running'}],weights:[],fat:[]});a.run("onHealth('on',h)");A(a.run("training.list.some(w=>w.id==='p1')"));a.run("removeWorkout('p1')");a.run("onHealth('on',h)");A(!a.run("training.list.some(w=>w.id==='p1')"));
+ A.equal(a.run('settings.goalLog.length'),0);a.run("saveSettings({goals:{energy_kcal:3000}})");A.deepEqual(J(a.run('settings.goalLog')),[{date:key(0),goals:{energy_kcal:3000}}]);
+
+ // ---- a suggestion: logged as is with no request, or read with the photos and the plan
+ const idea={title:'Yoghurt Bowl',portions:['200 g yoghurt','1 banana'],how:'',why:'',to_buy:[],energy_kcal:480,protein_g:30,carbs_g:50,fat_g:12,fibre_g:4};
+ a.g.pl=JSON.stringify({id:'P',at:Date.now(),photos:[],note:'',status:'done',eaten:[],result:{summary:'',foods_seen:[],problem:'',ideas:[idea]}});a.run('savePlan(JSON.parse(pl));eatIdea(0)');A.equal(a.g.composed[0],'Yoghurt Bowl');const tag=a.g.composed[2];
+ let n=a.calls.length;a.g.q=[{photos:[],note:'',ask:false,at:Date.now(),tag}];a.run('onQueue()');await tick();let ms=JSON.parse(a.F[key(0)]).meals;A.equal(a.calls.length,n);A.equal(ms.at(-1).items[0].per_basis.energy_kcal,480);A.deepEqual(J(a.run('plan.eaten')),[0]);
+ a.g.q=[{photos:['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'],note:'two bananas',ask:false,at:Date.now(),tag}];a.run('onQueue()');await tick();let c=a.calls.at(-1)[1];A.match(JSON.stringify(c.body.messages),/Yoghurt Bowl/);A.match(JSON.stringify(c.body.messages),/two bananas/);A.match(JSON.stringify(c.body.messages),/photo-base64:aaaaaaaa/);
+
+ // ---- meal story: only pages that really came back are linked
+ const it=o=>({name:'Bar',count_seen:1,how_worked_out:'one',basis:'1 bar',quantity:1,energy:200,energy_unit:'kcal',protein_g:20,carbs_g:15,fat_g:6,saturated_fat_g:2,sugar_g:3,fibre_g:4,sodium_mg:90,source:'web',source_detail:'d',source_photo:null,source_url:'',confidence:'high',...o});
+ const meal=(items,x={})=>JSON.stringify({meal_name:'Bars',description:'',items,photos_show:['A bar'],meal_photo:1,creatine_g:null,could_hide_fat:false,problem:'',...x});
+ const web=[{type:'server_tool_use',name:'web_search',input:{query:'bar nutrition'}},{type:'web_search_tool_result',content:[{type:'web_search_result',url:'https://www.shop.com.au/bar/',title:'Bar | Shop'}]}];
+ a.g.r=JSON.stringify({stop_reason:'end_turn',usage:{server_tool_use:{web_search_requests:1}},content:[...web,{type:'text',text:meal([it({source_url:'https://shop.com.au/bar'}),it({name:'Fake',source_url:'https://made-up.com'}),it({name:'L',source:'label',source_photo:1})])}]});
+ a.run(`onApi('${a.calls.at(-1)[0]}',200,r)`);await tick();let m=JSON.parse(a.F[key(0)]).meals.at(-1);A.equal(m.status,'done',m.error);A.deepEqual(m.items[0].link,{url:'https://www.shop.com.au/bar/',title:'Bar | Shop'});A(!m.items[1].link);A.equal(m.items[2].label_photo,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');A.deepEqual(m.story.queries,['bar nutrition']);A.deepEqual(m.story.photos_show,['A bar']);A.equal(m.reads[0].model,'claude-haiku-5-5');
+
+ // ---- AI services: right shape out, right shape back, for each format
+ const photo='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',text=meal([it({source_url:'https://shop.com.au/bar'})]);
+ const reply={openai:{status:'completed',output:[{type:'web_search_call',action:{type:'search',query:'bar',sources:[{type:'url',url:'https://shop.com.au/bar'}]}},{type:'message',content:[{type:'output_text',text,annotations:[]}]}]},
+  gemini:{candidates:[{finishReason:'STOP',content:{parts:[{text:'hmm',thought:true},{text}]},groundingMetadata:{webSearchQueries:['bar'],groundingChunks:[{web:{uri:'https://vertexaisearch.cloud.google.com/x',title:'shop.com.au'}}]}}]},
+  openrouter:{choices:[{finish_reason:'stop',message:{content:'```json\n'+text+'\n```',annotations:[{type:'url_citation',url_citation:{url:'https://shop.com.au/bar',title:'Bar'}}]}}],usage:{}}};
+ for(const id of Object.keys(reply)){
+  const s=app({settings:JSON.stringify({endpoint:id,endpoints:{[id]:{model:'m1',smart:'m2'}}})});s.g.q=[{photos:[photo],note:'a bar',at:Date.now()}];s.run('onQueue()');await tick();const[cid,q]=s.calls[0],B=JSON.stringify(q.body);
+  A.equal(q.auth.key,id);A(q.url.startsWith(P.PROVIDERS[id].url+'/'),q.url);A.match(B,new RegExp(id==='gemini'?'photo-base64:'+photo:'photo-dataurl:'+photo));A(!/"type":"photo"|output_config|cache_control/.test(B),B.slice(0,300));A.match(B,/a bar/);A.match(B,/web_search|googleSearch/);A(!('anthropic-version' in q.headers));
+  s.g.r=JSON.stringify(reply[id]);s.run(`onApi('${cid}',200,r)`);await tick();const x=JSON.parse(s.F[key(0)]).meals[0];A.equal(x.status,'done',id+' '+x.error);A.equal(x.items[0].source,'web');A(x.items[0].link,id+' link');A.equal(x.reads[0].model,'m1');A.equal(s.calls.length,1);A.equal(s.run('smartModel()'),'m2');A.equal(s.run("stronger('m1')"),'m2');A.equal(s.run("usable('claude-haiku-5-5')"),null);
+ }
+ // own server: no key, falls back to asking in words when it can't take a schema, and stops at real failures
+ const o=app({settings:JSON.stringify({endpoint:'own-1',endpoints:{'own-1':{type:'compatible',name:'Home',url:'http://192.168.1.9:11434/v1',model:'qwen3-vl',keyless:true}}})});o.g.q=[{photos:[photo],note:'',at:Date.now()}];o.run('onQueue()');await tick();
+ A.equal(o.calls[0][1].auth,null);A.equal(o.calls[0][1].url,'http://192.168.1.9:11434/v1/chat/completions');A(!o.calls[0][1].body.tools);A(o.calls[0][1].body.response_format);
+ o.run(`onApi('${o.calls[0][0]}',400,'{"error":{"message":"response_format unsupported"}}')`);await tick();A(!o.calls[1][1].body.response_format);A.match(o.calls[1][1].body.messages[0].content,/JSON Schema/);
+ o.g.r=JSON.stringify({choices:[{finish_reason:'stop',message:{content:'<think>{maybe}</think>Here you go: '+text}}]});o.run(`onApi('${o.calls[1][0]}',200,r)`);await tick();let x=JSON.parse(o.F[key(0)]).meals[0];A.equal(x.status,'done',x.error);A.equal(x.items[0].source,'estimate','no search happened, so it cannot claim one');
+ o.run(`work('${key(0)}','${x.id}')`);await tick();n=o.calls.length;o.run(`onApi('${o.calls.at(-1)[0]}',500,'oops')`);await tick();A.equal(o.calls.length,n);A.match(JSON.parse(o.F[key(0)]).meals[0].error,/Home is having trouble/);
+ // addresses
+ for(const[t,u]of[['192.168.1.20:11434/v1','http://192.168.1.20:11434/v1'],['api.groq.com/openai/v1/','https://api.groq.com/openai/v1'],['https://x.com/v1/chat/completions','https://x.com/v1'],['localhost:1234/v1','http://localhost:1234/v1']])A.equal(P.checkUrl(t).url,u);
+ for(const t of['http://evil.com/v1','javascript:alert(1)','','https://a:b@x.com','file:///etc'])A(P.checkUrl(t).error,t);
+ const lists={openai:{data:[{id:'gpt-6-astra'},{id:'text-embedding-3'}]},gemini:{models:[{name:'models/gemini-3.6-flash',displayName:'Flash',supportedGenerationMethods:['generateContent']},{name:'models/embed',supportedGenerationMethods:['embedContent']}]},openrouter:{data:[{id:'a/see',architecture:{input_modalities:['text','image'],output_modalities:['text']}},{id:'a/blind',architecture:{input_modalities:['text']}}]}};
+ for(const[id,want]of[['openai',['gpt-6-astra']],['gemini',['gemini-3.6-flash']],['openrouter',['a/see']]])A.deepEqual((await P.listModels({...P.PROVIDERS[id],id,type:id},async q=>{A.equal(q.method,'GET');A.equal(q.body,null);return{status:200,body:JSON.stringify(lists[id])}})).map(m=>m.id),want);
+
+ // ---- coach: made-up exercises are dropped, joined ones share a letter
+ const k=app(old);k.run("planRoutines({goal:'x'})");await tick();const ex=(name,o={})=>({name,sets:3,reps_low:8,reps_high:12,rest_seconds:90,superset_with_next:false,note:'',...o});
+ k.g.r=JSON.stringify({content:[{type:'text',text:JSON.stringify({summary:'S',days:[{name:'A',exercises:[ex('bench press (barbell)',{superset_with_next:true}),ex('Dumbbell Row'),ex('Moon Press')]}]})}]});k.run(`onApi('${k.calls.at(-1)[0]}',200,r)`);await tick();const dp=J(k.run('draftPlan'));A.equal(dp.status,'done');A.deepEqual(dp.days[0].blocks.map(b=>[b.ex,b.ss]),[['Bench Press (Barbell)','A'],['Dumbbell Row','A']]);
+ k.run("askData('how much bench?')");await tick();A.match(k.calls.at(-1)[1].body.messages[0].content[0].text,/Bench Press \(Barbell\),Chest/);k.run("reviewWorkout('h')");await tick();A.match(JSON.stringify(k.calls.at(-1)[1].body.messages),/80 kg × 12/);
+
+ // ---- backup round trip, and the Excel file
+ a.run("saveRoutines([{id:'r1',name:'Push',blocks:[]}]);addExercise({name:'My Press',muscle:'Chest',equip:'Machine',kind:'w'});exportAll();exportXlsx()");const z=app();z.g.t=a.g.out;z.run('restore(t)');
+ A.equal(z.run('training.list.length'),a.run('training.list.length'));A.equal(z.run('routines.list[0].name'),'Push');A.equal(z.run("findExercise('My Press').equip"),'Machine');A.equal(z.run(`body.days['${key(-9)}'].fat.pct`),17);A.equal(z.run('training.list[0].blocks[0].sets[1].kg'),85);
+ fs.writeFileSync('/tmp/f.xlsx',Buffer.from(a.g.file,'base64'));console.log('train ok');
+})().catch(e=>{console.error(e);process.exit(1)});

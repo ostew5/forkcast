@@ -29,7 +29,7 @@ final class CaptureScreen extends LinearLayout {
         void gallery();
         void dictate();
         void torch(boolean on);
-        void log(ArrayList<String> photos, String note, boolean ask);
+        void log(ArrayList<String> photos, String note, boolean ask, String tag);
         void removed(String id);
         void askCamera();
     }
@@ -47,6 +47,9 @@ final class CaptureScreen extends LinearLayout {
     private final View shutter, blink;
     private final ImageView torch;
     private final TextView food, fridge;
+    final TextView tagTitle, tagDetail;
+    private final LinearLayout tagRow;
+    String tag;
     private boolean torchOn, ask;
     private int saving;
 
@@ -113,6 +116,28 @@ final class CaptureScreen extends LinearLayout {
         strip.setVisibility(GONE);
         addView(strip, margin(new LayoutParams(-1, dp(60)), 10));
 
+        // A suggestion being logged. Photos and a note are optional extras to it.
+        tagRow = new LinearLayout(c);
+        tagRow.setGravity(Gravity.CENTER_VERTICAL);
+        tagRow.setBackground(round(0xFF0F3A63, 12));
+        tagRow.setPadding(dp(16), dp(8), 0, dp(8));
+        LinearLayout words = new LinearLayout(c);
+        words.setOrientation(VERTICAL);
+        tagTitle = text("", 16, Color.WHITE, semi);
+        tagDetail = text("", 14, 0xFFB9D4EE, medium);
+        tagDetail.setSingleLine();
+        tagDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(tagTitle);
+        words.addView(tagDetail);
+        tagRow.addView(words, new LayoutParams(0, -2, 1));
+        TextView drop = text("\u2715", 18, Color.WHITE, medium);
+        drop.setGravity(Gravity.CENTER);
+        drop.setContentDescription("Don't use this suggestion");
+        drop.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) { compose(null, null, null); } });
+        tagRow.addView(drop, new LayoutParams(dp(48), dp(44)));
+        tagRow.setVisibility(GONE);
+        addView(tagRow, margin(new LayoutParams(-1, -2), 10));
+
         note = new EditText(c);
         note.setId(R.id.note);
         note.setTypeface(medium);
@@ -165,8 +190,9 @@ final class CaptureScreen extends LinearLayout {
             note.setText("");
             refresh();
             boolean a = ask;
-            setMode(false);
-            actions.log(p, n, a);
+            String t = tag;
+            compose(null, null, null);
+            actions.log(p, n, a, t);
         } });
         row.addView(log, new FrameLayout.LayoutParams(-2, dp(48), Gravity.END | Gravity.CENTER_VERTICAL));
         addView(row, margin(new LayoutParams(-1, dp(76)), 10));
@@ -185,13 +211,22 @@ final class CaptureScreen extends LinearLayout {
     boolean asking() { return ask; }
 
     /** Logging food, or photographing the fridge to ask what to eat. */
+    void compose(String title, String detail, String t) {
+        tag = t;
+        tagTitle.setText(title == null ? "" : title);
+        tagDetail.setText(detail == null ? "" : detail);
+        tagRow.setVisibility(t == null ? GONE : VISIBLE);
+        setMode(false);
+    }
+
     void setMode(boolean asking) {
         ask = asking;
+        if (ask && tag != null) { tag = null; tagRow.setVisibility(GONE); }
         food.setBackground(round(ask ? CARD : 0xFF0078E0, 22));
         fridge.setBackground(round(ask ? 0xFF0078E0 : CARD, 22));
         food.setSelected(!ask);
         fridge.setSelected(ask);
-        note.setHint(ask ? "Snap your fridge. Feel like anything?" : "How much? e.g. I ate 3 servings");
+        note.setHint(ask ? "Snap your fridge. Feel like anything?" : tag != null ? "Anything different? Add photos too if you like" : "How much? e.g. I ate 3 servings");
         log.setText(ask ? "Ask" : "Log it");
         refresh();
     }
@@ -236,7 +271,7 @@ final class CaptureScreen extends LinearLayout {
 
     private void refresh() {
         if (log == null) return;
-        boolean ok = saving == 0 && (ask || !photos.isEmpty() || note.getText().toString().trim().length() > 0);
+        boolean ok = saving == 0 && (ask || tag != null || !photos.isEmpty() || note.getText().toString().trim().length() > 0);
         strip.setVisibility(photos.isEmpty() ? GONE : VISIBLE);
         log.setEnabled(ok);
         log.setTextColor(ok ? Color.WHITE : 0xFF6E6E73);

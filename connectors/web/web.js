@@ -19,7 +19,7 @@ async function tx(store, mode, fn) {
   return new Promise((ok, no) => { t.oncomplete = () => ok(req && req.result); t.onerror = t.onabort = () => no(t.error || new Error('Storage failed')); });
 }
 const mem = {}, have = new Set();   // app.js reads synchronously, so days are held here and written through
-let hasKey = false, booted = false, tab = 'camera';
+let booted = false, tab = 'camera';
 const peers = 'BroadcastChannel' in window ? new BroadcastChannel('servings') : null;
 if (peers) peers.onmessage = e => {  // the same diary open in another tab changed something
   const {name, json} = e.data;
@@ -33,39 +33,50 @@ async function secret() {
   if (!k) { k = await crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']); await tx('vault', 'readwrite', s => s.put(k, 'aes')); }
   return k;
 }
+const keys = new Set();
 let keySaved = Promise.resolve();
-async function storeKey(k) {
-  if (!k) return tx('vault', 'readwrite', s => s.delete('key'));
+/** Each key is stored with the one origin it may be sent to. Before 2.0 there was a single Anthropic key, saved as "key". */
+async function storeKey(id, k, origin) {
+  if (!k) return tx('vault', 'readwrite', s => { s.delete(`key:${id}`); if (id === 'anthropic') s.delete('key'); });
   const iv = crypto.getRandomValues(new Uint8Array(12)), data = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, await secret(), new TextEncoder().encode(k));
-  return tx('vault', 'readwrite', s => s.put({iv, data}, 'key'));
+  return tx('vault', 'readwrite', s => s.put({iv, data, origin}, `key:${id}`));
 }
-async function apiKey() {
+async function apiKey(id, origin) {
   await keySaved;
-  const v = await tx('vault', 'readonly', s => s.get('key'));
-  return v ? new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: v.iv}, await secret(), v.data)) : null;
+  let v = await tx('vault', 'readonly', s => s.get(`key:${id}`));
+  if (!v && id === 'anthropic') { v = await tx('vault', 'readonly', s => s.get('key')); if (v) v.origin = 'https://api.anthropic.com'; }
+  if (!v) throw new Error('nokey');
+  if (v.origin !== origin) throw new Error("This key was saved for a different address, so it wasn't sent");
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: v.iv}, await secret(), v.data));
 }
 
-/* ---------- Claude ---------- */
+/* ---------- AI requests ---------- */
 const base64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+/** Swaps photo references anywhere in the request for the pictures themselves. */
+async function fillPhotos(x) {
+  if (typeof x === 'string') {
+    const m = /^photo-(base64|dataurl):([a-f0-9-]{36})$/.exec(x);
+    if (!m) return x;
+    const blob = await tx('photos', 'readonly', s => s.get(m[2]));
+    if (!blob) throw new Error('A photo for this entry is missing');
+    return (m[1] === 'dataurl' ? 'data:image/jpeg;base64,' : '') + await base64(blob);
+  }
+  if (!x || typeof x !== 'object') return x;
+  for (const k of Object.keys(x)) x[k] = await fillPhotos(x[k]);
+  return x;
+}
 async function callApi(id, json) {
   let status = 0, out;
   try {
-    const key = await apiKey();
-    if (!key) throw new Error('nokey');
-    const {headers, body} = JSON.parse(json);
-    for (const m of body.messages) if (Array.isArray(m.content)) for (let i = 0; i < m.content.length; i++) {
-      if (m.content[i].type !== 'photo') continue;
-      const blob = await tx('photos', 'readonly', s => s.get(m.content[i].id));
-      if (!blob) throw new Error('A photo for this entry is missing');
-      m.content[i] = {type: 'image', source: {type: 'base64', media_type: 'image/jpeg', data: await base64(blob)}};
-    }
-    const r = await fetch('https://api.anthropic.com/v1/messages', {method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(240000) : undefined,
-      headers: {...headers, 'x-api-key': key, 'anthropic-dangerous-direct-browser-access': 'true'}});
+    const {url, method, headers, auth, body} = JSON.parse(json), origin = new URL(url).origin;
+    if (auth) headers[auth.header] = auth.prefix + await apiKey(auth.key, origin);
+    if (origin === 'https://api.anthropic.com') headers['anthropic-dangerous-direct-browser-access'] = 'true';
+    const r = await fetch(url, {method, headers, body: body ? JSON.stringify(await fillPhotos(body)) : undefined, redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout ? AbortSignal.timeout(240000) : undefined});
     out = await r.text();
     status = r.status;
   } catch (e) {
     status = 0;
-    out = e.name === 'TimeoutError' ? 'timeout' : e instanceof TypeError ? (navigator.onLine ? "Couldn't reach Anthropic" : 'offline') : e.message;
+    out = e.name === 'TimeoutError' ? 'timeout' : e instanceof TypeError ? (navigator.onLine ? "Couldn't reach that service from the browser" : 'offline') : e.message;
   }
   onApi(id, status, out);
 }
@@ -93,19 +104,28 @@ async function addPhoto(src, w, h) {
 async function busy(fn) { draft.saving++; refresh(); try { await fn(); } catch (e) { toast(e && e.name === 'QuotaExceededError' ? 'This browser is out of storage' : "Couldn't save that photo"); } draft.saving--; refresh(); }
 
 /* ---------- capture screen ---------- */
-const draft = {photos: [], saving: 0, ask: false};
+const draft = {photos: [], saving: 0, ask: false, tag: ''};
 let stream = null, starting = false;
 function refresh() {
-  const ok = !draft.saving && (draft.ask || draft.photos.length || $('cnote').value.trim());
+  const ok = !draft.saving && (draft.ask || draft.tag || draft.photos.length || $('cnote').value.trim());
   $('clog').disabled = !ok;
   $('shutter').disabled = !!draft.saving || !stream;
   $('thumbs').hidden = !draft.photos.length;
 }
+/** A suggestion being logged, shown above the note. */
+function setTag(title, detail, tag) {
+  draft.tag = tag || '';
+  $('ctag').hidden = !tag;
+  $('ctag').querySelector('b').textContent = title || '';
+  $('ctag').querySelector('small').textContent = detail || '';
+}
+$('ctag').querySelector('button').onclick = () => { setTag(); setMode(false); };
 function setMode(ask) {
+  if (ask) setTag();
   draft.ask = ask;
   $('mfood').classList.toggle('on', !ask); $('mask').classList.toggle('on', ask);
   $('mfood').setAttribute('aria-pressed', !ask); $('mask').setAttribute('aria-pressed', ask);
-  $('cnote').placeholder = ask ? 'Snap your fridge. Feel like anything?' : 'How much? e.g. I ate 3 servings';
+  $('cnote').placeholder = ask ? 'Snap your fridge. Feel like anything?' : draft.tag ? 'Anything different? Add photos too if you like' : 'How much? e.g. I ate 3 servings';
   $('clog').textContent = ask ? 'Ask' : 'Log it';
   refresh();
 }
@@ -159,11 +179,12 @@ $('fphotos').onchange = async e => {
 };
 $('clog').onclick = () => {
   const q = readQueue();
-  q.push({photos: draft.photos, note: $('cnote').value.trim(), ask: draft.ask, at: Date.now()});
+  q.push({photos: draft.photos, note: $('cnote').value.trim(), ask: draft.ask, at: Date.now(), ...(draft.tag ? {tag: draft.tag} : {})});
   try { localStorage.setItem('servings.queue', JSON.stringify(q)); } catch (e) { return toast("Couldn't save that entry"); }
   draft.photos = [];
   $('thumbs').textContent = '';
   $('cnote').value = '';
+  setTag();
   setMode(false);
   show('diary');
   if (booted) onQueue();
@@ -208,6 +229,9 @@ window.onNav = () => {
 addEventListener('popstate', () => { if (booted && !(history.state && history.state.sheet)) onBack(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); else { startCamera(); if (booted) onResumeApp(); } });
 
+let restTimer = 0;
+function saveFile(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+
 window.Native = {
   web: true,
   read: n => (n in mem ? mem[n] : null),
@@ -218,13 +242,14 @@ window.Native = {
     return true;
   },
   list: () => JSON.stringify(Object.keys(mem).sort()),
-  hasKey: () => hasKey,
-  setKey: k => { hasKey = !!k; keySaved = storeKey(k.trim()).catch(() => { hasKey = false; toast("Couldn't save the key"); redraw(); }); return true; },
+  hasKey: id => keys.has(id),
+  setKey: (id, k, origin) => { if (k) keys.add(id); else keys.delete(id); keySaved = storeKey(id, k.trim(), origin).catch(() => { keys.delete(id); toast("Couldn't save the key"); redraw(); }); return true; },
   country: () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith('Australia/') ? 'AU' : new Intl.Locale(navigator.language).region || ''; } catch (e) { return ''; } },
   takeQueue: () => { const q = JSON.stringify(readQueue()); localStorage.removeItem('servings.queue'); return q; },
   tab: () => (tab === 'camera' ? 'diary' : tab),
   go: show,
   ask: () => { setMode(true); show('camera'); },
+  compose: (title, detail, tag) => { setTag(title, detail, tag); setMode(false); show('camera'); },
   api: callApi,
   dictate: () => (Speech ? dictate(t => window.onDictate && onDictate(t)) : toast("This browser can't take dictation. Use the mic on your keyboard.")),
   hasPhoto: id => have.has(id),
@@ -232,8 +257,15 @@ window.Native = {
   health: () => 'none',   // browsers can't reach Health Connect
   healthAsk: () => {},
   healthRead: days => {},
+  workout: json => {  // a page can time the rest while it's open. It can't see the phone being picked up
+    clearTimeout(restTimer);
+    const w = json ? JSON.parse(json) : null, left = w ? w.restUntil - Date.now() : 0;
+    if (left > 0) restTimer = setTimeout(() => { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); if (document.hidden) return; toast(w.next.length ? `Rest over. Next: ${w.next[0].exercise}` : 'Rest over'); }, left);
+  },
+  takeLogged: () => '[]',
   crash: () => localStorage.getItem('servings.crash'),
-  export: (name, json) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], {type: 'application/json'})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); },
+  export: (name, json) => saveFile(name, new Blob([json], {type: 'application/json'})),
+  exportFile: (name, type, data) => saveFile(name, new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], {type})),
   restore: () => $('fjson').click(),
 };
 $('fjson').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f && window.onImport) onImport(await f.text()); };
@@ -250,10 +282,11 @@ async function worker() {
 }
 (async () => {
   try {
-    hasKey = !!(await tx('vault', 'readonly', s => s.getKey('key')));
-    show(hasKey ? (new URLSearchParams(location.search).get('open') || 'camera') : 'goals');
-    const [names, values, ids] = await Promise.all([tx('data', 'readonly', s => s.getAllKeys()), tx('data', 'readonly', s => s.getAll()), tx('photos', 'readonly', s => s.getAllKeys())]);
+    const [names, values, ids, vault] = await Promise.all([tx('data', 'readonly', s => s.getAllKeys()), tx('data', 'readonly', s => s.getAll()), tx('photos', 'readonly', s => s.getAllKeys()), tx('vault', 'readonly', s => s.getAllKeys())]);
     names.forEach((n, i) => { mem[n] = values[i]; });
+    vault.forEach(k => { if (k === 'key') keys.add('anthropic'); else if (k.startsWith('key:')) keys.add(k.slice(4)); });
+    const want = new URLSearchParams(location.search).get('open');
+    show(['diary', 'train', 'feed', 'stats'].includes(want) ? want : mem.active && mem.active !== 'null' ? 'train' : keys.size || mem.settings ? 'camera' : 'diary');
     ids.forEach(i => have.add(i));
     await worker().catch(crashed);
     for (const s of __SCRIPTS__) await load(s);

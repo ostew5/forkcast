@@ -2,9 +2,9 @@
 const fs=require('fs'),vm=require('vm'),A=require('assert'),R=__dirname+'/../core/',W=require('../core/weight.js'),N=require('../core/nutrition.js');
 const key=n=>{const d=new Date();d.setDate(d.getDate()+n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 function app(files={}){
-  const F={...files},calls=[],g={console,Intl,Date,Math,JSON,setTimeout,Promise};g.window=g;
-  g.Native={read:n=>F[n]??null,write:(n,j)=>(F[n]=j,true),list:()=>JSON.stringify(Object.keys(F)),hasKey:()=>true,setKey:()=>true,api:(i,j)=>calls.push([i,JSON.parse(j)]),takeQueue:()=>{const q=JSON.stringify(g.q||[]);g.q=[];return q},hasPhoto:()=>true,deletePhoto(){},tab:()=>'diary',go(){},ask(){},dictate(){},export:(n,j)=>{g.out=j},restore(){},health:()=>'none',healthAsk(){},healthRead(){},country:()=>'AU',crash:()=>null};
-  vm.createContext(g);for(const f of['connector','nutrition','stats','weight','body','training','diary'])vm.runInContext(fs.readFileSync(R+f+'.js','utf8').replace("if (typeof module !== 'undefined') module.exports = {CONNECTOR, missingFromConnector};\nelse if","if"),g);
+  const F={...files},calls=[],g={console,URL,TextEncoder,btoa,Intl,Date,Math,JSON,setTimeout,Promise};g.window=g;
+  g.Native={read:n=>F[n]??null,write:(n,j)=>(F[n]=j,true),list:()=>JSON.stringify(Object.keys(F)),hasKey:()=>true,setKey:()=>true,api:(i,j)=>calls.push([i,JSON.parse(j)]),takeQueue:()=>{const q=JSON.stringify(g.q||[]);g.q=[];return q},hasPhoto:()=>true,deletePhoto(){},tab:()=>'diary',go(){},ask(){},dictate(){},export:(n,j)=>{g.out=j},restore(){},health:()=>'none',healthAsk(){},healthRead(){},country:()=>'AU',crash:()=>null,compose:(...a)=>{g.composed=a},exportFile:(n,t,b)=>{g.file=b},workout:j=>{g.wo=j},takeLogged:()=>{const q=JSON.stringify(g.logs||[]);g.logs=[];return q}};
+  vm.createContext(g);for(const f of['connector','nutrition','providers','stats','weight','carry','body','exercises','workout','training','coach','xlsx','diary','data'])vm.runInContext(fs.readFileSync(R+f+'.js','utf8').replace("if (typeof module !== 'undefined') module.exports = {CONNECTOR, missingFromConnector};\nelse if","if"),g);
   return {F,calls,g,run:c=>vm.runInContext(c,g)};
 }
 const tick=()=>new Promise(r=>setTimeout(r,5));
@@ -20,7 +20,7 @@ const ans=(fat,it=raw())=>JSON.stringify({stop_reason:'end_turn',content:[{type:
  a.run(`work('${T}','${meal().id}')`);await tick();a.run(`onApi('${a.calls[1][0]}',200,r)`);await tick();A.equal(meal().items.length,2);A.equal(meal().fat,'tbsp');
  a.run(`work('${T}','${meal().id}')`);await tick();a.g.r=ans(false,raw({fat_g:30,energy:640}));a.run(`onApi('${a.calls[2][0]}',200,r)`);await tick();A.equal(meal().items.length,1);A.equal(meal().fat,'');
  A.deepEqual(N.faults(N.fatItem(N.FATS[1])),[]);
- for(const [b,re] of [['offline',/No internet/],['nokey',/API key/],['timeout',/timed out/]]){a.run(`work('${T}','${meal().id}')`);await tick();a.run(`onApi('${a.calls.at(-1)[0]}',0,'${b}')`);await tick();A.match(meal().error,re)}
+ for(const [b,re] of [['offline',/No internet/],['nokey',/AI service in Settings/],['timeout',/timed out/]]){a.run(`work('${T}','${meal().id}')`);await tick();a.run(`onApi('${a.calls.at(-1)[0]}',0,'${b}')`);await tick();A.match(meal().error,re)}
  // calmer pace
  const P=(k,h,g,f)=>{const p=N.pace(k,h,g,f);return p.state+' '+p.tone};
  A.equal(P('reach',40,160,.5),'behind grey');A.equal(P('reach',40,160,.8),'behind warn');A.equal(P('flex',100,360,.9),'togo grey');A.equal(P('flex',420,360,.9),'over grey');A.equal(P('flex',340,360,null),'hit good');A.equal(P('limit',70,90,.5),'under grey');A.equal(P('limit',95,90,.5),'over warn');A.equal(P('target',1800,2800,.5),'ahead grey');
@@ -35,8 +35,8 @@ const ans=(fat,it=raw())=>JSON.stringify({stop_reason:'end_turn',content:[{type:
  const e=E(0),b=app({settings:JSON.stringify({goals:{energy_kcal:2800}}),weight:JSON.stringify({entries:e})});
  for(let i=1;i<15;i++)b.run(`editDay('${key(-i)}',d=>d.meals.push({id:'m${i}',time:'12:00',note:'',photos:[],status:'done',name:'x',items:[{name:'x',quantity:1,basis:'',per_basis:{energy_kcal:2800,protein_g:160,carbs_g:300,fat_g:80}}]}))`);
  A.equal(b.run('weightStatus().advice.kind'),'raise');b.run('setCalories(2950)');A.equal(b.run('weightStatus().advice.kind'),'wait');A.equal(JSON.parse(b.F.settings).goals.energy_kcal,2950);
- b.run(`setWeight('${key(0)}',81.26)`);A.equal(JSON.parse(b.F.weight).entries[key(0)],81.3);
- b.run('exportAll()');const c=app();c.g.t=b.g.out;A.match(c.run('restore(t)'),/14 entries and 14 weigh-ins/);A.match(c.run('restore(t)'),/already here/);
+ b.run(`editBody('${key(0)}',{kg:81.26})`);A.equal(JSON.parse(b.F.body).days[key(0)].kg,81.3);
+ b.run('exportAll()');const c=app();c.g.t=b.g.out;A.match(c.run('restore(t)'),/14 entries and 14 check-ins/);A.match(c.run('restore(t)'),/already here/);
  const old=app({settings:'{"goals":{"protein_g":160},"model":"claude-haiku-5-5"}',[T]:JSON.stringify({date:T,creatine:5,meals:[{id:'o',time:'08:00',note:'',photos:[],status:'done',name:'Old',items:[raw()].map(i=>({...i,per_basis:{energy_kcal:500,protein_g:40,carbs_g:50,fat_g:15}}))}]})});A.equal(old.run(`loadDay('${T}').meals[0].name`),'Old');A.equal(old.run('settings.weight'),true);A.equal(old.run(`asksFat(loadDay('${T}').meals[0])`),false);A.equal(old.run('weightStatus().advice.kind'),'wait');
  console.log('core ok');
 })().catch(e=>{console.error(e);process.exit(1)});

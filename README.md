@@ -1,27 +1,54 @@
 # Forkcast
 
-A photo food diary that works out nutrition with Claude, using your own Anthropic key. One codebase makes an Android app and a website you can install.
+A food diary, workout tracker and morning check-in that share one set of data. It reads food from photos with the AI service you choose, using your own key. One codebase makes an Android app and a website you can install.
 
 - **Website:** https://ostew5.github.io/forkcast/
 - **Android app:** download `Forkcast.apk` from [Releases](https://github.com/ostew5/forkcast/releases)
 
-There is no server. Your diary stays on your device, and photos go straight to Anthropic when an entry is read. The website and the Android app keep separate diaries. Move entries with Export and Restore under Goals.
+There is no server. Everything stays on your device, and photos go straight to your AI service when an entry is read. The website and the Android app keep separate data. Move it with a backup, in Settings.
+
+**AI services:** Anthropic, OpenAI, Google Gemini, OpenRouter, and any server that speaks the OpenAI or Anthropic API, such as Ollama or LM Studio at home. Each key is encrypted and locked to the one address it was saved for.
 
 ## How it's built
 
     core/                 all the logic, no screens and no platform code
       connector.js        the contract every platform must meet
-      nutrition.js        what Claude is asked, checks, totals, pace, ideas, day reviews
+      nutrition.js        what the AI is asked about food, checks, totals, pace, ideas, day reviews
+      providers.js        one adapter per AI service
       stats.js weight.js  analytics and weight trend
-      body.js training.js starting goals, body fat, workouts
-      diary.js            saved days, settings, jobs, backup
+      carry.js            how one day affects the next, and what counts as on target
+      body.js             starting goals and body fat
+      exercises.js        the exercise library
+      workout.js training.js   sets, records, supersets, Hevy import, food against performance
+      coach.js            routines, workout reviews and questions
+      diary.js            saved data, settings, the live workout, jobs, backup
+      data.js xlsx.js     every table in one place, and the Excel file made from it
     ui/                   the shared screens and styles
-    connectors/android/   native camera, encrypted key, Health Connect, files, dictation (Java)
+    connectors/android/   native camera, encrypted keys, Health Connect, workout reminders, files, dictation (Java)
     connectors/web/       browser camera, storage, offline support
     build.py              builds dist/web/ and dist/Forkcast.apk
     test/run.sh           runs every test
 
 Change something in `core/` or `ui/` and both apps get it. A new platform only needs a new connector.
+
+`core/data.js` is where food, training and body data come together. The Excel export and "Ask about your data" both read `tables()`, and anything added later, such as an MCP server, should too.
+
+## Set reminders
+
+During a workout the Android app runs `WorkoutService`. It keeps the next set in a notification, times the rest, and asks if you did your set when you pick the phone back up (after at least 15 seconds off) or have been on it for a few minutes. It stops after three reminders per set and closes itself after three hours. Websites can't do this.
+
+## How days follow on
+
+Calories within 10% of the goal count as on target. Anything beyond that is shared over the next four days, never moving a day by more than 10%. Protein and fibre never move. Small days only count if they look fully logged. It can be turned off.
+
+What that rests on:
+
+- A day of eating 50% extra didn't make people eat less the next day ([2019](https://dx.doi.org/10.1017/S0007114519000205)), and after two big days they made up about 30% over four ([2014](https://pubmed.ncbi.nlm.nih.gov/23913807/)). In daily life corrections show up after 3 to 4 days ([2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2747299)).
+- Lifters who dieted in blocks with breaks ended up with similar fat and muscle to those who dieted evenly ([ICECAP, 2021](https://pubmed.ncbi.nlm.nih.gov/33587549/)).
+- Flexible dieting goes with less overeating than strict rules ([1999](https://pubmed.ncbi.nlm.nih.gov/10336790/)).
+- Protein for building muscle is set per day, from about 1.6 g per kg ([2018](https://pubmed.ncbi.nlm.nih.gov/29497353/)).
+
+The 10% range, four days and 10% cap are practical choices that fit those findings. No study tested these exact numbers.
 
 ## Publishing
 

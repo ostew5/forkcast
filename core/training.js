@@ -1,6 +1,7 @@
 'use strict';
 /* Pure training maths: reading a Hevy export, scoring workouts, and comparing them with food. Times are epoch ms.
-   workout = {id, start, end, title, type, from: 'hevy'|'phone', sets?: [{ex, kg, reps, warm}]} */
+   workout = {id, start, end, title, type, from: 'forkcast'|'hevy'|'phone', blocks (from the tracker) or sets (imported)}. See workout.js. */
+if (typeof require !== 'undefined' && typeof flatSets === 'undefined') Object.assign(globalThis, require('./workout.js'));
 const HOUR = 3600000;
 
 function parseCsv(text) {
@@ -40,7 +41,8 @@ function parseHevy(text) {
     if (!isFinite(start)) { unread++; continue; }
     const w = by[start] || (by[start] = {id: 'hevy-' + start, start, end: end > start ? end : start + HOUR, title: r[T] || 'Workout', type: 'strength', from: 'hevy', sets: []});
     const load = kg >= 0 ? num(r[kg]) : num(r[lb]) === null ? null : num(r[lb]) * 0.45359237;
-    w.sets.push({ex: r[X], kg: load === null ? null : Math.round(load * 100) / 100, reps: num(r[R]), warm: /warm/i.test(r[K] || '')});
+    w.sets.push({ex: r[X], kg: load === null ? null : Math.round(load * 100) / 100, reps: num(r[R]), warm: /warm/i.test(r[K] || ''), type: /warm/i.test(r[K] || '') ? 'warmup' : /drop/i.test(r[K] || '') ? 'drop' : /fail/i.test(r[K] || '') ? 'failure' : 'normal',
+      rpe: num(r[at('rpe')]), secs: num(r[at('duration_seconds')]), km: num(r[at('distance_km')]) ?? (num(r[at('distance_miles')]) === null ? null : num(r[at('distance_miles')]) * 1.609344)});
   }
   return {list: Object.values(by).sort((a, b) => a.start - b.start), unread};
 }
@@ -51,16 +53,18 @@ function mergeWorkouts(old, more) {
   const out = [...old];
   for (const w of more) {
     const i = out.findIndex(x => x.id === w.id || overlap(x, w));
-    if (i < 0) out.push(w); else if (w.sets || !out[i].sets) out[i] = w;
+    // Best copy wins: logged here, then Hevy, then the phone's bare times.
+    const rank = x => (x.from === 'forkcast' ? 2 : hasSets(x) ? 1 : 0);
+    if (i < 0) out.push(w); else if (rank(w) >= rank(out[i])) out[i] = w;
   }
   return out.sort((a, b) => a.start - b.start);
 }
-const volume = w => (w.sets || []).filter(s => !s.warm && s.kg && s.reps).reduce((t, s) => t + s.kg * s.reps, 0);
+const volume = w => flatSets(w).filter(s => !s.warm && s.kg && s.reps).reduce((t, s) => t + s.kg * s.reps, 0);
 
 /** Best effort per exercise: estimated one-rep max (Epley), or plain reps for bodyweight work. */
 function bests(w) {
   const b = {};
-  for (const s of w.sets || []) if (!s.warm && s.reps > 0) { const v = s.kg > 0 ? (s.reps <= 15 ? s.kg * (1 + s.reps / 30) : 0) : s.reps, k = s.ex + (s.kg > 0 ? '' : ' (reps)'); if (v > (b[k] || 0)) b[k] = v; }
+  for (const s of flatSets(w)) if (!s.warm && s.reps > 0) { const v = s.kg > 0 ? e1rm(s.kg, s.reps) : s.reps, k = s.ex + (s.kg > 0 ? '' : ' (reps)'); if (v > (b[k] || 0)) b[k] = v; }
   return b;
 }
 /** Each workout against the same person's last three goes at the same exercises. {id: +0.03} means 3% better. */

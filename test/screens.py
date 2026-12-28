@@ -1,11 +1,11 @@
 import asyncio,json,re
 exec(open(__file__.rsplit('/',1)[0]+'/helpers.py').read())
-import random; random.seed(4)
+import random; random.seed(4); ERR=[]
 async def main():
   async with async_playwright() as p:
-    b=await p.chromium.launch(); E=[]
+    BR=await p.chromium.launch(); E=ERR
     async def page(files,tab,w=384,key='true'):
-      c=await b.new_context(viewport=dict(width=w,height=760),device_scale_factor=2,timezone_id='Australia/Brisbane',locale='en-AU'); g=await c.new_page()
+      c=await BR.new_context(viewport=dict(width=w,height=760),device_scale_factor=2,timezone_id='Australia/Brisbane',locale='en-AU'); g=await c.new_page()
       g.on('pageerror',lambda e:E.append(str(e))); g.on('console',lambda m:E.append(m.text) if m.type=='error' else None)
       async def h(r):
         u=r.request.url.split('servings.invalid/')[1]
@@ -24,59 +24,90 @@ async def main():
         ms.append(dict(id=f'{i}{n}',time=t,note='I ate this',photos=['a'],status='done',name=n,items=[dict(name=n,basis='1 serve',quantity=round(s,2),how_worked_out='',source='label',source_detail='',confidence='high',per_basis=dict(energy_kcal=v[0],protein_g=v[1],carbs_g=v[2],fat_g=v[3],fibre_g=v[4],sugar_g=8,saturated_fat_g=3,sodium_mg=520))]))
       F[k]=json.dumps(dict(date=k,meals=ms,**({'creatine':5} if i not in(4,11) else {})))
     F['weight']=json.dumps(dict(entries={(datetime.date(2026,12,28)-datetime.timedelta(i)).isoformat():round(81.4-i*.3/7+random.uniform(-.4,.4),1) for i in range(1,40,2)}))
-    g=await page(F,'diary')
-    await g.evaluate("queue=[{photos:['b','a'],note:'three servings and my creatine',at:Date.now()-6*36e5}];onQueue()")
-    c=await g.evaluate('calls'); rep=json.loads(reply([it('Weet-Bix',3,'1 serving (30 g)',107,3.7,20,.4),it('Full cream milk',1,'250 ml',160,8.3,12,8.8)],'Weet-Bix with Cold Milk',2)); o=json.loads(rep['content'][0]['text']); o.update(description='Three serves of Weet-Bix with a cup of full cream milk',creatine_g=5,could_hide_fat=True); rep['content'][0]['text']=json.dumps(o)
-    await g.evaluate('([i,r])=>onApi(i,200,r)',[c[0][0],json.dumps(rep)]); await g.wait_for_timeout(100)
-    assert await g.is_visible('text=5 g taken'); assert await g.is_visible('text=4 days in a row')
-    await g.click('.creatine'); await g.wait_for_timeout(50); assert not await g.is_visible('text=5 g taken'); await g.click('.creatine'); await g.wait_for_timeout(50)
-    d=json.loads(await g.evaluate("F['2026-12-28']")); assert d['creatine']==5 and d['totals']['creatine_g']==5 and 'creatine_g' not in d['meals'][0]
-    assert await g.is_visible('text=Any oil, butter or sauce?'); await g.screenshot(path='test/a1.png',full_page=True)
-    await g.click('.fatask >> text=1 teaspoon'); await g.wait_for_timeout(50); assert not await g.is_visible('text=Any oil'); assert len(json.loads(await g.evaluate("F['2026-12-28']"))['meals'][0]['items'])==3
-    await g.fill('#kg','abc'); await g.click('.weigh button'); assert await g.is_visible('text=Enter a weight in kg'); await g.fill('#kg','81,6'); await g.press('#kg','Enter'); await g.wait_for_timeout(50); assert await g.is_visible('text=81.6 kg today')
+    F['profile']=json.dumps(dict(sex='m',age=24,height=178,weight=81,approx=False,day='mix',sessions=4,aim='gain',fat=dict(pct=17,method='tape'),tape=dict(neck=38,waist=86),fatLog={'2026-11-02':dict(pct=18.1,method='tape'),'2026-12-01':dict(pct=17,method='tape')}))
+    big=json.loads(F['2026-12-27']); big['meals'][3]['items'][0]['quantity']=3; F['2026-12-27']=json.dumps(big)
+    for k in('24','25'): x=json.loads(F['2026-12-'+k]); x['meals'][3]['items'][0]['quantity']=2; F['2026-12-'+k]=json.dumps(x)
+    W=[]
+    for i in range(1,40,3):
+      t=int(datetime.datetime(2026,12,28,7,30).timestamp()*1000)-i*86400000; W.append(dict(id=f'w{i}',start=t,end=t+3300000,title='Push',type='strength',**{'from':'hevy'},sets=[dict(ex='Bench Press (Barbell)',kg=40,reps=10,warm=True)]+[dict(ex='Bench Press (Barbell)',kg=82.5-i//6*2.5,reps=8,warm=False)]*3+[dict(ex='Triceps Rope Pushdown',kg=25,reps=12,warm=False)]*3+[dict(ex='Plank',kg=None,reps=None,secs=60,warm=False)]))
+    F['workouts']=json.dumps(dict(list=sorted(W,key=lambda w:w['start'])))
+    async def shot(g,n,h=None,full=True):
+      if h: await g.set_viewport_size(dict(width=384,height=h))
+      await g.wait_for_timeout(80); await g.screenshot(path=f'test/{n}.png',full_page=full)
+      if h: await g.set_viewport_size(dict(width=384,height=760))
+    J=lambda g,k: g.evaluate(f"JSON.parse(F['{k}'])")
+    top=lambda g:g.locator('.sheet').last
+    async def answer(g,o,n=-1):
+      c=await g.evaluate(f'calls.filter(c=>c[1]&&c[1].url).at({n})'); await g.evaluate('([i,r])=>onApi(i,200,r)',[c[0],json.dumps(o if 'content' in o else dict(stop_reason='end_turn',content=[dict(type='text',text=json.dumps(o))]))]); await g.wait_for_timeout(100); return c
+
+    # ---- today: upgrade, check-in, carry-over
+    g=await page(F,'diary'); await shot(g,'s01'); assert await g.is_visible('text=Start'); assert await g.is_visible('text=/less today/')
+    await g.click('.rng'); assert await top(g).locator('text=/after a big day yesterday/').is_visible(); await shot(g,'s02',1500); assert await g.evaluate('onBack()')
+    await g.click('.morning'); await g.fill('#kg','812'); assert await g.is_disabled('text=Save check-in'); await g.fill('#kg','81,4'); await g.click('[aria-label="More sleep"]'); await g.click('.feel >> text=Good'); await g.click('text=A little')
+    await shot(g,'s03',900,False); await g.click('.part >> text=Body fat'); await g.click('text=Tape measure'); await g.fill('#pn','38.5'); await g.fill('#pw','85'); await g.wait_for_timeout(50); assert await g.is_visible('text=/About 1\\d/'); await shot(g,'s04',1900)
+    await g.click('text=Save check-in'); await g.wait_for_timeout(50); b=(await J(g,'body'))['days']['2026-12-28']; assert b['kg']==81.4 and b['sleep']==7.5 and b['energy']==4 and b['soreness']==2 and b['fat']['method']=='tape' and b['tape']=={'neck':38.5,'waist':85},b
+    assert await g.is_visible('text=/81.4 kg, .*slept 7.5 h/')
+
+    # ---- meal story
+    await g.evaluate("queue=[{photos:['b','a'],note:'three servings and my creatine',at:Date.now()-6*36e5}];onQueue()"); await g.wait_for_timeout(50)
+    rep=json.loads(reply([it('Weet-Bix',3,'1 serving (30 g)',107,3.7,20,.4),it('Full cream milk',1,'250 ml',160,8.3,12,8.8,src='web',how='A cup, going by the bowl')],'Weet-Bix with Cold Milk',2)); o=json.loads(rep['content'][0]['text']); o.update(description='Three serves of Weet-Bix with a cup of full cream milk',creatine_g=5,could_hide_fat=True,photos_show=['Nutrition panel, Weet-Bix','Bowl of cereal with milk']); o['items'][0]['source_photo']=1; o['items'][1]['source_url']='https://www.woolworths.com.au/milk'; o['items'][1]['sodium_mg']=None; rep['content'][0]['text']=json.dumps(o)
+    rep['content']=[dict(type='server_tool_use',input=dict(query='full cream milk nutrition per 250 ml')),dict(type='web_search_tool_result',content=[dict(url='https://www.woolworths.com.au/milk',title='Full Cream Milk 2L | Woolworths'),dict(url='https://www.calorieking.com/x',title='Milk')])]+rep['content']
+    await answer(g,rep); assert await g.is_visible('text=5 g taken'); await g.click('.fatask >> text=None'); await g.click('.meal >> text=Weet-Bix with Cold Milk'); await g.wait_for_timeout(50)
+    for t in ('Nutrition panel, Weet-Bix','Read from the label','See the label photo','Found on the web','Full Cream Milk 2L','A cup, going by the bowl','full cream milk nutrition per 250 ml','/Haiku, Today/'): assert await top(g).locator(f'text={t}').count(),t
+    await shot(g,'s05',2300); await g.click('text=See the label photo'); await g.wait_for_timeout(50); assert await g.locator('.sheet').count()==2; await g.evaluate('onBack()'); await g.wait_for_timeout(50); assert await g.locator('.sheet').count()==1
+    await g.click('text=See and fix all numbers >> nth=0'); await g.wait_for_timeout(50); await shot(g,'s06',1500); await g.fill('[id$="0-sugar_g"]','6'); await g.press('[id$="0-sugar_g"]','Enter'); await g.wait_for_timeout(50); assert (await J(g,'2026-12-28'))['meals'][0]['items'][0]['per_basis']['sugar_g']==6; await g.evaluate('onBack()')
+
+    # ---- suggestion to the add screen
     await g.click('text=What should I eat?'); assert (await g.evaluate('calls.at(-1)'))==['ask']
-    await g.evaluate("queue=[{photos:['a','b'],note:'something quick',ask:true,at:Date.now()}];onQueue()"); await g.wait_for_timeout(50)
-    q=await g.evaluate('calls.at(-1)'); print(q[1]['body']['messages'][0]['content'][-1]['text'][:420])
-    idea=lambda t,k,pr,buy:dict(title=t,portions=['200 g Greek yoghurt','1 banana','30 g peanut butter'],how='Slice the banana over the yoghurt and spoon the peanut butter on top.',why='Closes most of your protein gap without cooking.',to_buy=buy,energy_kcal=k,protein_g=pr,carbs_g=45,fat_g=18,fibre_g=5)
-    await g.evaluate('([i,r])=>onApi(i,200,r)',[q[0],json.dumps(dict(stop_reason='end_turn',content=[dict(type='text',text=json.dumps(dict(summary='You mostly need protein. Two solid meals would get you there.',foods_seen=['Greek yoghurt','eggs','leftover chicken'],ideas=[idea('Banana Peanut Yoghurt Bowl',480,30,[]),idea('Chicken and Egg Fried Rice',760,55,['frozen peas'])],problem='')))]))]); await g.wait_for_timeout(100)
-    await g.set_viewport_size(dict(width=384,height=1500)); await g.screenshot(path='test/a2.png')
-    await g.click('text=I ate this >> nth=0'); await g.wait_for_timeout(50); assert await g.is_visible('text=Logged'); assert len(json.loads(await g.evaluate("F['2026-12-28']"))['meals'])==2
-    assert await g.evaluate('onBack()'); assert not await g.evaluate('onBack()')
-    await g.set_viewport_size(dict(width=384,height=760)); await g.evaluate("onTab('feed')"); await g.wait_for_timeout(200); assert not await g.is_visible('text=three servings and my creatine'); assert await g.is_visible('text=Three serves of Weet-Bix')
-    await g.evaluate("onTab('stats')"); await g.wait_for_timeout(50); await g.screenshot(path='test/a3.png',full_page=True)
-    await g.click('text=30 days'); await g.wait_for_timeout(50); await g.click('.trend button >> nth=20'); await g.wait_for_timeout(50); await g.screenshot(path='test/a4.png',full_page=True)
-    await g.click('text=7 days'); 
-    for t in('diary','feed','stats','goals'):
-      for w in(320,384):
-        await g.set_viewport_size(dict(width=w,height=700)); await g.evaluate(f"onTab('{t}')"); await g.wait_for_timeout(50); sw=await g.evaluate('document.documentElement.scrollWidth'); assert sw==w,(t,w,sw)
-    bad=json.loads(F['2026-12-27']); bad['date']='2026-12-28'; bad['meals']=bad['meals'][:1]; bad['meals'][0]['items'][0]['per_basis']['sugar_g']=95
-    x=await page({'settings':F['settings'],'2026-12-28':json.dumps(bad)},'diary'); await x.click('text=looks misread'); assert await x.is_visible('text=sugar is higher than carbs'); await x.click('text=See and fix all numbers'); await x.set_viewport_size(dict(width=384,height=1300)); await x.wait_for_timeout(50); await x.screenshot(path='test/a6.png')
-    await x.fill('[id$=sugar_g]','6'); await x.press('[id$=sugar_g]','Enter'); await x.click('.sheet h1'); await x.wait_for_timeout(50); d=json.loads(await x.evaluate("F['2026-12-28']")); assert d['meals'][0]['items'][0]['per_basis']['sugar_g']==6; assert not await x.is_visible('text=sugar is higher')
-    s=await page({**F,'settings':json.dumps({**json.loads(F['settings']),'goals':{**json.loads(F['settings'])['goals'],'energy_kcal':2100}}),'weight':json.dumps(dict(entries={(datetime.date(2026,12,28)-datetime.timedelta(i)).isoformat():81 for i in range(0,28,2)}))},'stats'); await s.click('text=/Change goal to/'); await s.wait_for_timeout(50); assert json.loads(await s.evaluate('F.settings'))['goals']['energy_kcal']==2250; assert await s.is_visible('text=The trend needs')
-    await s.click('text=See all weigh-ins'); await s.click('[aria-label^="Delete Today"]'); await s.wait_for_timeout(50); assert '2026-12-28' not in json.loads(await s.evaluate('F.weight'))['entries']
-    await s.evaluate("onTab('goals')"); await s.wait_for_timeout(50); assert await s.is_visible('text=Forkcast 1.4.0'); await s.screenshot(path='test/a7.png',full_page=True)
-    # log it again, undo, day review and fixes
-    v=await page(F,'diary'); await v.click('.again button >> nth=0'); await v.wait_for_timeout(50); assert await v.is_visible('.undo'); assert len(json.loads(await v.evaluate("F['2026-12-28']"))['meals'])==1; assert await v.evaluate('calls.filter(c=>c[1]&&c[1].body).length')==0
-    await v.click('.undo button'); await v.wait_for_timeout(50); assert len(json.loads(await v.evaluate("F['2026-12-28']"))['meals'])==0
-    await v.evaluate("onTab('feed')"); await v.click('text=Review day >> nth=0'); await v.wait_for_timeout(50); c=await v.evaluate('calls.at(-1)'); assert len([x for x in c[1]['body']['messages'][0]['content'] if x['type']=='photo'])==4
-    m0=json.loads(F['2026-12-27'])['meals']; big=[x['name'] for x in m0]
-    await v.evaluate('([i,r])=>onApi(i,200,r)',[c[0],json.dumps(dict(content=[dict(type='text',text=json.dumps(dict(verdict='A solid day. Protein was close and calories a little under.',went_well=['Protein at every meal'],could_change=['Add a carb-heavy snack in the afternoon'],macros=[dict(name=n,comment='Close to your goal, mostly from the stir fry.') for n in('Calories','Protein','Carbs','Fat','Fibre')],fixes=[dict(meal=1,food=1,reason='The bowl in the photo looks closer to two serves of cereal.',quantity=2,energy_kcal=210,protein_g=9,carbs_g=35,fat_g=5)])))]))]); await v.wait_for_timeout(80)
-    await v.set_viewport_size(dict(width=384,height=1500)); await v.screenshot(path='test/b1.png'); await v.click('text=Use the new numbers'); await v.wait_for_timeout(50); assert await v.is_visible('text=Corrected'); assert json.loads(await v.evaluate("F['2026-12-27']"))['meals'][0]['items'][0]['quantity']==2; assert await v.evaluate('onBack()')
-    # over goal on the radar, workouts from phone and from Hevy
-    G=json.loads(F['settings'])['goals']; hot=json.loads(F['2026-12-27']); hot['date']='2026-12-28'; hot['meals'][3]['time']='13:00'; hot['meals'][3]['items'][0]['per_basis'].update(fat_g=95,sodium_mg=2600)
-    z=await page({**F,'2026-12-28':json.dumps(hot)},'stats'); await z.set_viewport_size(dict(width=384,height=760)); assert await z.locator('.plot .o').count()>=1; assert await z.is_visible('text=/100% by now/'); await z.screenshot(path='test/b2.png',full_page=True)
-    rows=['title,start_time,end_time,exercise_title,set_type,weight_kg,reps']
-    for i in range(1,30,2):
-      d=datetime.date(2026,12,28)-datetime.timedelta(i); s=d.strftime('%d %b %Y'); rows.append(f'"Push","{s}, 17:30","{s}, 18:25",Bench Press,normal,{80-i*.4+random.uniform(-3,3):.1f},8')
-    await z.evaluate('t=>onImport(t)',chr(10).join(rows)); await z.wait_for_timeout(80); assert await z.is_visible('text=Read 15 workouts from Hevy, 15 new'); await z.evaluate("[...document.querySelectorAll('h2')].find(h=>h.textContent=='Food and training').scrollIntoView()"); await z.screenshot(path='test/b3.png')
-    # setup: approximate, exact, tape, results applied
-    o=await page({},'goals',key='false'); assert await o.is_visible('text=Your aim'); await o.click('text=Next'); await o.click('text=Male >> nth=0'); await o.click('[aria-label="Higher Weight"]'); await o.screenshot(path='test/b4.png'); await o.click('.seg >> text=Exact'); await o.wait_for_timeout(50)
-    await o.fill('#pwt','81.5'); await o.fill('#pht','178'); await o.fill('#page','24'); await o.click('text=Next'); await o.click('text=On my feet'); await o.click('.num >> text=4'); await o.click('text=Next'); await o.click('text=Tape measure'); await o.fill('#pn','38'); await o.fill('#pw','86'); await o.wait_for_timeout(50); await o.set_viewport_size(dict(width=384,height=1200)); await o.screenshot(path='test/b5.png'); assert await o.is_visible('text=/About 1\\d/')
-    await o.click('text=Next'); await o.screenshot(path='test/b6.png'); await o.click('text=Use these goals'); await o.wait_for_timeout(50); st2=json.loads(await o.evaluate('F.settings')); assert st2['goals']['fibre_g']==38 and st2['goals']['energy_kcal']>2900; assert json.loads(await o.evaluate('F.weight'))['entries']['2026-12-28']==81.5; assert not await o.locator('.sheet').count()
-    y=await page({},'goals',key='false'); await y.click('text=Next'); await y.click('.seg >> text=Exact'); await y.fill('#page','15'); await y.wait_for_timeout(50); assert await y.is_visible('text=These formulas are for adults'); assert await y.is_disabled('text=Next')
-    for w in(320,): 
-      for pg in(z,v,o): await pg.set_viewport_size(dict(width=w,height=700)); await pg.wait_for_timeout(50); sw=await pg.evaluate('document.documentElement.scrollWidth'); assert sw==w,sw
-    # brand new user, and interrupted plan
-    n=await page({'plan':json.dumps(dict(id='x',at=1798000000000,photos=[],note='',status='working',eaten=[]))},'stats'); await n.screenshot(path='test/a5.png'); await n.click('text=7 days'); assert await n.is_visible('text=Nothing logged in the last 7'); assert json.loads(await n.evaluate("F.plan"))['status']=='failed'
+    await g.evaluate("queue=[{photos:['a'],note:'',ask:true,at:Date.now()}];onQueue()"); await g.wait_for_timeout(50)
+    await answer(g,dict(summary='You mostly need protein.',foods_seen=['eggs'],problem='',ideas=[dict(title=t,portions=['200 g Greek yoghurt','1 banana'],how='Mix.',why='Quick.',to_buy=[],energy_kcal=480,protein_g=30,carbs_g=45,fat_g=18,fibre_g=5) for t in('Banana Yoghurt Bowl','Egg Rice')]))
+    await g.click('text=I ate this >> nth=0'); c=await g.evaluate('calls.at(-1)'); assert c[0]=='compose' and c[1]=='Banana Yoghurt Bowl'; await g.evaluate("t=>{queue=[{photos:[],note:'',at:Date.now(),tag:t}];onQueue()}",c[3]); await g.wait_for_timeout(50); assert await g.is_visible('text=Logged'); assert len((await J(g,'2026-12-28'))['meals'])==2; await g.evaluate('onBack()')
+
+    # ---- a workout
+    await g.evaluate("go({tab:'train'})"); await g.wait_for_timeout(50); await shot(g,'s07'); await g.click('text=Start an empty workout'); await g.click('text=Add exercises'); await g.wait_for_timeout(50); await g.fill('[type=search]','bench press barb'); await g.click('.ex >> nth=0'); await g.fill('[type=search]','curl dumb'); await g.wait_for_timeout(50); await shot(g,'s08',None,False); await g.click('.ex >> text=Bicep Curl (Dumbbell)'); await g.click('text=Add 2 exercises'); await g.wait_for_timeout(50)
+    assert await g.locator('.block').count()==2; assert await g.input_value('.set input >> nth=0')==''; assert await g.get_attribute('.set input >> nth=2','placeholder')=='82.5'
+    await g.click('[aria-label="Log set 1"] >> nth=0'); await g.fill('[aria-label="Weight, set 2"] >> nth=0','85'); await g.click('[aria-label="Log set 2"] >> nth=0'); await g.wait_for_timeout(80); a=await J(g,'active'); assert a['blocks'][0]['sets'][0]['kg']==40 and a['blocks'][0]['sets'][1]['kg']==85 and a['blocks'][0]['sets'][1]['reps']==8,a['blocks'][0]
+    assert await g.is_visible('.restbar'); await g.click('[aria-label="Log set 1"] >> nth=1'); await g.wait_for_timeout(50); assert await g.is_visible('text=Fill in this set first')
+    await g.click('text=Workout settings'); await g.click('#rpe'); await g.wait_for_timeout(50); await g.evaluate('onBack()'); await g.wait_for_timeout(50); assert await g.locator('.set select').count()==7; await g.select_option('[aria-label="RPE, set 2"] >> nth=0','8.5'); await g.wait_for_timeout(50); await shot(g,'s09',1000,False)
+    await g.click('.ty >> nth=2'); await g.wait_for_timeout(50); await shot(g,'s10',None,False); await g.click('text=Drop set'); await g.wait_for_timeout(50); assert (await J(g,'active'))['blocks'][0]['sets'][2]['type']=='drop'
+    await g.click('[aria-label^="Options for Bench"]'); await g.click('text=Superset with'); await g.wait_for_timeout(50); a=await J(g,'active'); assert [b['ss'] for b in a['blocks']]==['A','A']
+    await g.click('[aria-label^="Options for Bench"]'); await g.click('text=Plate calculator'); await g.wait_for_timeout(50); await shot(g,'s11',None,False); await g.evaluate('onBack()')
+    await g.click('[aria-label=Minimise]'); await g.wait_for_timeout(50); assert await g.is_visible('.livebar'); await g.evaluate("onTab('diary')"); await g.wait_for_timeout(50); await shot(g,'s12',None,False)
+    await g.evaluate("logs=[{at:Date.now(),said:'70 x 10'}];onLogged()"); a=await J(g,'active'); assert a['blocks'][1]['sets'][0]['kg']==70,a['blocks'][1]
+    await g.evaluate('onWorkoutOpen()'); await g.wait_for_timeout(50); await g.click('.live >> text=Finish'); await g.wait_for_timeout(50); await shot(g,'s13',None,False); await g.click('.menu .btn.main'); await g.wait_for_timeout(80); assert await g.is_visible('text=/New records on 1 exercise/'); assert await g.is_visible('text=RPE 8.5'); await shot(g,'s14',1500)
+    w=(await J(g,'workouts'))['list'][-1]; assert [len(b['sets']) for b in w['blocks']]==[2,1]
+    await g.click('text=Save as a routine'); await g.wait_for_timeout(50); await g.click('text=How did this session go?'); await answer(g,dict(verdict='Good session, bench is up.',points=['85 kg x 8 beats your last three.'],next_time=[dict(exercise='Bench Press (Barbell)',advice='Stay at 85 kg and aim for 9.')])); assert await g.is_visible('text=Stay at 85 kg'); await g.click('.exl >> nth=0'); await g.wait_for_timeout(50); await shot(g,'s15',1100)
+    await g.evaluate("go({tab:'train',sheets:[]})"); await g.wait_for_timeout(50); assert await g.is_visible('.routine'); await g.click('.routine .l'); await g.click('[aria-label^="Options for Bench"]'); await g.wait_for_timeout(50); await shot(g,'s16',900); await g.evaluate('onBack()')
+    await g.click('text=Make me a plan'); await g.wait_for_timeout(50); await shot(g,'s17',1200); await g.click('text=Make my plan'); await answer(g,dict(summary='Three full-body days.',days=[dict(name='Full body A',exercises=[dict(name='Squat (Barbell)',sets=3,reps_low=6,reps_high=10,rest_seconds=150,superset_with_next=False,note='Brace first')])])); await shot(g,'s18'); await g.click('text=Save 1 routine'); await g.wait_for_timeout(50); assert await g.locator('.routine').count()==2
+    await g.click('[aria-label="Start Full body A"]'); await g.wait_for_timeout(50); assert await g.get_attribute('.set input >> nth=1','placeholder')=='10'; await g.click('text=Discard workout'); await g.click('text=Tap again to confirm'); await g.wait_for_timeout(50); assert await g.evaluate('F.active')=='null' and await g.evaluate('wo')==''
+
+    # ---- feed, progress, ask
+    await g.evaluate("go({tab:'feed'})"); await g.wait_for_timeout(100); assert await g.locator('.post >> text=Evening workout').count()+await g.locator('.post >> text=Afternoon workout').count(); await shot(g,'s19',1500,False); await g.click('.pills >> text=Workouts'); await g.wait_for_timeout(50); assert not await g.locator('.swipe').count(); await g.click('.pills >> text=Photos'); await g.wait_for_timeout(50); assert await g.locator('.grid img').count()
+    await g.evaluate("go({tab:'stats'})"); await shot(g,'s20'); await g.click('text=30 days'); await g.click('.lk >> text=Protein'); await g.wait_for_timeout(50); await g.click('.trend button >> nth=20'); await shot(g,'s21'); await g.click('.seg >> text=Training'); await shot(g,'s22'); await g.click('.seg >> text=Body'); await shot(g,'s23'); await g.click('.plot >> nth=0'); await g.wait_for_timeout(50); assert not await g.locator('text=Tap the chart').nth(2).count()
+    await g.click('.askbar'); await g.click('text=Which lifts have stalled?'); await answer(g,dict(answer='None. Bench is up 5%.',points=['82.5 to 85 kg'],caution='Only 13 sessions.')); assert await g.is_visible('text=Bench is up 5%'); await shot(g,'s24',None,False)
+
+    # ---- settings, AI services, export
+    await g.evaluate("go({sheets:[]});openSheet('settings')"); await g.wait_for_timeout(50); await shot(g,'s25',3300); await g.click('text=Export to Excel'); c=await g.evaluate('calls.at(-1)'); assert c[1].endswith('.xlsx') and c[3].startswith('UEsD')
+    await top(g).locator('.lk').first.click(); await g.wait_for_timeout(50); await shot(g,'s26'); await g.click('.choice >> text=OpenAI >> nth=0'); await g.fill('[aria-label="API key"]','nope'); await g.click('text=Connect'); assert await g.is_visible('text=OpenAI keys start with sk-'); await g.fill('[aria-label="API key"]','sk-abc'); await g.click('text=Connect'); await g.wait_for_timeout(50); assert ['setKey','openai','https://api.openai.com'] in await g.evaluate('calls')
+    c=await g.evaluate('calls.at(-1)'); assert c[1]['url']=='https://api.openai.com/v1/models' and c[1]['method']=='GET'; await g.evaluate('([i,r])=>onApi(i,200,r)',[c[0],json.dumps(dict(data=[dict(id='gpt-6-astra'),dict(id='gpt-6-mini')]))]); await g.wait_for_timeout(50); await g.click('text=Photos and food ideas'); await g.wait_for_timeout(50); await g.click('text=gpt-6-mini'); await g.wait_for_timeout(50); await shot(g,'s27'); await g.click('text=Use OpenAI'); await g.wait_for_timeout(50); s=await J(g,'settings'); assert s['endpoint']=='openai' and s['endpoints']['openai']['model']=='gpt-6-mini' and 'sk-abc' not in json.dumps(await g.evaluate('F'))
+    await g.evaluate('onBack()'); await g.click('text=OpenAI-compatible'); await g.fill('#su','http://evil.com/v1'); await g.click('text=Connect'); assert await g.is_visible('text=/Use https unless/'); await g.fill('#su','192.168.1.20:11434/v1'); await g.click('text=Connect'); await g.wait_for_timeout(50); s=await J(g,'settings'); own=[k for k in s['endpoints'] if k.startswith('own-')][0]; assert s['endpoints'][own]['url']=='http://192.168.1.20:11434/v1' and s['endpoints'][own]['keyless']; await shot(g,'s28',900)
+
+    # ---- nothing overflows, on any tab or sheet, at a narrow width
+    v=await page({**F,'active':json.dumps(dict(id='x',start=1798434000000,title='A long workout name that goes on',note='',routine=None,last=1798434000000,restUntil=0,blocks=[dict(id='b',ex='Chest Supported Incline Row (Dumbbell)',note='',rest=0,ss='',lo=8,hi=12,sets=[dict(type='normal',kg=100.25,reps=12,rpe=8.5,secs=None,km=None)])])),'settings':json.dumps({**json.loads(F['settings']),'rpe':True})},'train'); assert await v.locator('.live').count(); await v.set_viewport_size(dict(width=320,height=640)); await v.wait_for_timeout(50); await shot(v,'s29',None,False)
+    async def fits(x,n):
+      r=await x.evaluate("()=>{const s=[...document.querySelectorAll('.sheet')].pop()||document.documentElement;return [s.scrollWidth,s.clientWidth]}"); assert r[0]<=r[1],(n,r)
+    await fits(v,'live')
+    for t in('diary','train','feed','stats'):
+      await v.evaluate(f"onTab('{t}')"); await v.wait_for_timeout(60); await fits(v,t)
+    for p in('train','body'): await v.evaluate(f"go({{part:'{p}'}})"); await v.wait_for_timeout(60); await fits(v,p)
+    for q in("'settings'","'checkin',{k:today()}","'week'","'ask'","'coach'","'routine'","'exercises'","'ai'","'setup'","'workout',{id:'w1'}","'exercise',{name:'Bench Press (Barbell)'}","'meal',{k:'2026-12-27',id:'1Chicken wrap'}","'finish'","'settype',{bi:0,si:0}","'block',{bi:0}","'service',{id:'anthropic'}","'service',{id:'own-z',type:'compatible'}"):
+      await v.evaluate(f"go({{sheets:[]}});openSheet({q})"); await v.wait_for_timeout(60); await fits(v,q)
+    # brand new user: setup, tape, goals; under 18 is stopped
+    o=await page({},'diary',key='false'); assert await o.is_visible('text=Your aim'); await o.click('text=Next'); await o.click('text=Male >> nth=0'); await o.click('.seg >> text=Exact'); await o.fill('#pwt','81.5'); await o.fill('#pht','178'); await o.fill('#page','24'); await o.click('text=Next'); await o.click('text=On my feet'); await o.click('.num >> text=4'); await o.click('text=Next'); await o.click('text=Tape measure'); await o.fill('#pn','38'); await o.fill('#pw','86'); await o.wait_for_timeout(50); assert await o.is_visible('text=/About 1\\d/'); await o.click('text=Next'); await o.click('text=Use these goals'); await o.wait_for_timeout(50)
+    assert (await J(o,'settings'))['goals']['fibre_g']==38; b=(await J(o,'body'))['days']['2026-12-28']; assert b['kg']==81.5 and b['fat']['method']=='tape' and b['tape']['waist']==86; assert await o.is_visible('text=Add an AI service'); await shot(o,'s30')
+    y=await page({},'diary',key='false'); await y.click('text=Next'); await y.click('.seg >> text=Exact'); await y.fill('#page','15'); await y.wait_for_timeout(50); assert await y.is_visible('text=These formulas are for adults'); assert await y.is_disabled('text=Next')
+    n=await page({'plan':json.dumps(dict(id='x',at=1798000000000,photos=[],note='',status='working',eaten=[])),'2026-12-20':json.dumps(dict(date='2026-12-20',meals=[]))},'stats'); assert (await J(n,'plan'))['status']=='failed'; await n.click('.seg >> text=Training'); await n.wait_for_timeout(50); await n.click('.seg >> text=Body'); await n.wait_for_timeout(50)
     print('errors',E)
-asyncio.run(main())
+try: asyncio.run(main())
+except BaseException as e:
+  import traceback; print('PAGE',ERR[-4:]); traceback.print_exc(limit=-1); sys.exit(1)

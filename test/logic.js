@@ -6,10 +6,10 @@ const opts={model:'claude-haiku-5-5',search:true,country:'AU',timezone:'Australi
  let r=await N.analyse(meal,opts,async()=>ok([item])); let t=N.totals(r.items);
  A(Math.abs(t.energy_kcal-447/4.184*2.5)<1e-9); A.equal(t.protein_g,9.25); A.equal(t.sodium_mg,0); A.equal(r.items[0].per_basis.sodium_mg,null);
  // pause_turn continues with the assistant content, search count is kept
- let n=0;r=await N.analyse(meal,opts,async ({body:q})=>{n++;if(n===1)return{status:200,body:JSON.stringify({stop_reason:'pause_turn',content:[{type:'server_tool_use'}],usage:{server_tool_use:{web_search_requests:1}}})};A.equal(q.messages.length,2);return ok([{...item,source:'web'}])});
+ let n=0;r=await N.analyse(meal,opts,async q=>{n++;if(n===1)return{status:200,body:JSON.stringify({stop_reason:'pause_turn',content:[{type:'server_tool_use'}],usage:{server_tool_use:{web_search_requests:1}}})};A.equal(q.messages.length,2);return ok([{...item,source:'web'}])});
  A.equal(r.items[0].source,'web');
  r=await N.analyse(meal,opts,async()=>ok([{...item,source:'web'}])); A.equal(r.items[0].source,'estimate');
- for(const [s,b,re] of [[401,'{"error":{"message":"x"}}',/API key/],[0,'No internet connection',/No internet/],[400,'{"error":{"message":"credit balance too low"}}',/credit/],[529,'<html>',/busy/]]) await A.rejects(N.analyse(meal,opts,async()=>({status:s,body:b})),re);
+ for(const [s,b,re] of [[401,'{"error":{"message":"x"}}',/API key/],[0,'No internet connection',/No internet/],[400,'{"error":{"message":"credit balance too low"}}',/credit/],[529,'<html>',/trouble/]]) await A.rejects(N.analyse(meal,opts,async()=>({status:s,body:b})),re);
  await A.rejects(N.analyse(meal,opts,async()=>ok([])),/No food/);
  const q=N.buildRequest(meal,opts); A.equal(q.messages[0].content.filter(c=>c.type==='photo').length,2);
  const s=JSON.stringify(q.output_config); A(!/minimum|oneOf|nullable/.test(s));

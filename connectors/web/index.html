@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Forkcast</title>
-<meta name="description" content="A photo food diary that runs in your browser with your own Anthropic key">
+<meta name="description" content="A food diary and workout tracker that runs in your browser with your own AI key">
 <meta name="theme-color" content="#000000">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
@@ -23,6 +23,7 @@
     <button class="ic" id="torch" aria-label="Torch" aria-pressed="false" hidden><svg width="26" height="26" viewBox="0 0 24 24"><path d="M13 2L5 14h6l-1 8 9-13h-7z"/></svg></button></div>
   <div class="view"><video id="video" playsinline muted autoplay></video><button id="cammsg" hidden></button><i id="blink"></i></div>
   <div id="thumbs" hidden></div>
+  <div id="ctag" hidden><span><b></b><small></small></span><button class="ic" aria-label="Don't use this suggestion"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="cnote"><textarea id="cnote" rows="1" aria-label="Note"></textarea><button class="ic" id="cmic" aria-label="Dictate a note" hidden><svg width="26" height="26" viewBox="0 0 24 24"><path d="M12 3a3 3 0 013 3v5a3 3 0 01-6 0V6a3 3 0 013-3zM5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button></div>
   <div class="crow"><button class="round" id="cgal" aria-label="Choose photos"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 16l5-5 5 5 3-3 5 5M16 8.5v.01"/></svg></button>
     <button id="shutter" aria-label="Take photo"></button><button id="clog" disabled>Log it</button></div>
@@ -30,10 +31,10 @@
 <div id="app" hidden></div>
 <nav id="nav" aria-label="Main">
   <button data-tab="diary"><span><svg width="26" height="26" viewBox="0 0 24 24"><path d="M4 5h16v15H4zM4 10h16M8 3v4M16 3v4M8 14h3M8 17h6"/></svg></span>Today</button>
-  <button data-tab="feed"><span><svg width="26" height="26" viewBox="0 0 24 24"><path d="M4 3.5h16v12H4zM4 19.5h16M4 13l4-4 4 4 3-2.5 5 4"/></svg></span>Feed</button>
+  <button data-tab="train"><span><svg width="26" height="26" viewBox="0 0 24 24"><path d="M3 9.5v5M6 6.500v11M18 6.500v11M21 9.500v5M6 12h12"/></svg></span>Train</button>
   <button data-tab="camera"><span><svg width="26" height="26" viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v12H3zM12 10.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7"/></svg></span>Add</button>
-  <button data-tab="stats"><span><svg width="26" height="26" viewBox="0 0 24 24"><path d="M4 20h16M6 20v-6M12 20V5M18 20V10"/></svg></span>Stats</button>
-  <button data-tab="goals"><span><svg width="26" height="26" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM12 12v.01"/></svg></span>Goals</button>
+  <button data-tab="feed"><span><svg width="26" height="26" viewBox="0 0 24 24"><path d="M4 3.5h16v12H4zM4 19.5h16M4 13l4-4 4 4 3-2.5 5 4"/></svg></span>Feed</button>
+  <button data-tab="stats"><span><svg width="26" height="26" viewBox="0 0 24 24"><path d="M4 20h16M6 20v-6M12 20V5M18 20V10"/></svg></span>Progress</button>
 </nav>
 <div id="toast" role="status"></div>
 <input type="file" id="fphotos" accept="image/*" multiple hidden>

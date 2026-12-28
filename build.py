@@ -1,9 +1,10 @@
 """Builds both apps from one codebase.   python3 build.py [web] [android]
    core/ logic · ui/ screens · connectors/ what each platform adds · version.json one version for both"""
-import hashlib, json, os, pathlib, shutil, subprocess, sys
+import hashlib, json, os, pathlib, shutil, struct, subprocess, sys, zipfile
 root = pathlib.Path(__file__).resolve().parent; dist = root / 'dist'
 VERSION = json.loads((root / 'version.json').read_text())
-SCRIPTS = ['preact.js', 'connector.js', 'nutrition.js', 'stats.js', 'weight.js', 'body.js', 'training.js', 'diary.js', 'screens.js']  # load order
+SCRIPTS = ['preact.js', 'connector.js', 'nutrition.js', 'providers.js', 'stats.js', 'weight.js', 'carry.js', 'body.js', 'exercises.js', 'workout.js', 'training.js', 'coach.js', 'xlsx.js', 'diary.js', 'data.js',
+           'ui-base.js', 'ui-food.js', 'ui-train.js', 'ui-body.js', 'ui-progress.js', 'ui-settings.js', 'app.js']  # load order
 SHARED = SCRIPTS + ['app.css', 'figtree.woff2', 'figtree-LICENSE.txt']
 
 def shared(out):
@@ -39,6 +40,14 @@ def web():
     (out / 'sw.js').write_text(sw.replace('__HASH__', h.hexdigest()[:12]).replace('__FILES__', json.dumps(files)))
     print('web', VERSION['name'], sum(f.stat().st_size for f in out.iterdir()) // 1024, 'KB')
 
+def service_type(data):
+    """Android 14 needs foregroundServiceType on the workout service, an attribute newer than the SDK Ubuntu packages. Android finds attributes by
+    number, so the manifest is compiled with a stand-in (priority, used nowhere else) and its number is swapped for the real one."""
+    b = bytearray(data); pool = struct.unpack_from('<I', b, 12)[0]; ids = 8 + pool
+    kind, _, size = struct.unpack_from('<HHI', b, ids); assert kind == 0x0180, 'no attribute table'
+    at = [i for i in range(ids + 8, ids + size, 4) if struct.unpack_from('<I', b, i)[0] == 0x0101001c]; assert len(at) == 1, at
+    struct.pack_into('<I', b, at[0], 0x01010599); return bytes(b)
+
 def android():
     """Needs Ubuntu packages aapt apksigner zipalign dalvik-exchange android-sdk-platform-23, and a JDK."""
     src, tmp, jar = root / 'connectors/android', dist / 'android', '/usr/lib/android-sdk/platforms/android-23/android.jar'
@@ -61,8 +70,12 @@ def android():
     run('javac', '-nowarn', '-Xlint:-options', '-source', '8', '-target', '8', '-bootclasspath', jar, '-d', tmp / 'classes', *src.glob('src/app/servings/*.java'), tmp / 'gen/app/servings/R.java')
     run('dalvik-exchange', '--dex', '--min-sdk-version=26', f"--output={tmp / 'classes.dex'}", tmp / 'classes')
     run(*pack, '-A', tmp / 'assets', '-F', tmp / 'raw.apk')
-    run('aapt', 'add', 'raw.apk', 'classes.dex', cwd=tmp)
-    run('zipalign', '-f', '-p', '4', tmp / 'raw.apk', tmp / 'aligned.apk')
+    with zipfile.ZipFile(tmp / 'raw.apk') as old, zipfile.ZipFile(tmp / 'new.apk', 'w') as new:
+        for f in old.infolist():
+            out = zipfile.ZipInfo(f.filename, (2009, 1, 1, 0, 0, 0)); out.compress_type = f.compress_type
+            new.writestr(out, service_type(old.read(f)) if f.filename == 'AndroidManifest.xml' else old.read(f))
+        new.write(tmp / 'classes.dex', 'classes.dex', zipfile.ZIP_DEFLATED)
+    run('zipalign', '-f', '-p', '4', tmp / 'new.apk', tmp / 'aligned.apk')
     run('apksigner', 'sign', '--ks', key, '--ks-pass', 'pass:servings', '--v4-signing-enabled', 'false', '--out', apk, tmp / 'aligned.apk')
     run('apksigner', 'verify', '--min-sdk-version', '26', apk)
     print('android', VERSION['name'], f"(code {VERSION['code']})", apk.stat().st_size // 1024, 'KB')

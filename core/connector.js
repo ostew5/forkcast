@@ -5,9 +5,11 @@
    The platform calls back into the app with:
      onApi(id, status, body)   an answer to Native.api. If status is 0, body is 'nokey', 'offline', 'timeout' or a message
      onQueue()                 something was captured, collect it with takeQueue
-     onTab(name)               the person switched to diary, feed, stats or goals
+     onTab(name)               the person switched to diary, train, feed or stats
      onBack()                  back was pressed. Returns true if a sheet was closed (sheetOpen() says if one is)
      onResumeApp()             the app came back to the front
+     onLogged()                a set was logged outside the app, collect it with takeLogged
+     onWorkoutOpen()           the person tapped the workout notification
      onDictate(text)           dictated words, when a screen asked for them
      onImport(text)            contents of a file picked after restore()
      onHealth(status, json)    after healthAsk (json null) or healthRead (json with workouts, weights, fat, height, or error)
@@ -18,18 +20,24 @@ const CONNECTOR = {
   read: 1,        // (name) -> saved JSON text or null
   write: 2,       // (name, json) -> true if saved
   list: 0,        // -> JSON array of saved names
-  hasKey: 0,      // -> is an API key saved? The key itself is never handed to the app
-  setKey: 1,      // (key) -> true if saved encrypted. '' removes it
-  api: 2,         // (id, {headers, body} as JSON): adds the key, swaps {type:'photo', id} for image data, sends only to Anthropic
-  takeQueue: 0,   // -> JSON array of captures {photos, note, ask, at}, removing them
+  hasKey: 1,      // (service) -> is an API key saved for it? The key itself is never handed to the app
+  setKey: 3,      // (service, key, origin) -> true if saved encrypted. The key may only ever be sent to that origin. '' removes it
+  api: 2,         // (id, {url, method, headers, auth: {key: service, header, prefix} or null, body} as JSON). Adds the key if the address matches its origin, follows no
+                  // redirects, allows http only on the local network, and swaps "photo-base64:ID" and "photo-dataurl:ID" strings for the picture
+  takeQueue: 0,   // -> JSON array of captures {photos, note, ask, at, tag}, removing them
   hasPhoto: 1, deletePhoto: 1,
   tab: 0, go: 1,  // current tab, and switch tab
   ask: 0,         // open the capture screen in "What should I eat?" mode
+  compose: 3,     // (title, detail, tag): open it to log this suggestion, shown on screen. Photos and a note are optional, and tag comes back in the queue
   dictate: 0,     // listen, then call onDictate
   export: 2,      // (filename, json): let the person save a file
+  exportFile: 3,  // (filename, type, base64): the same for files that aren't text, such as Excel
   restore: 0,     // let the person pick a file, then call onImport
   health: 0,      // -> 'none' if the platform has no health data, 'ask' if not allowed yet, 'on'
   healthAsk: 0, healthRead: 1,  // ask for access, and read the last N days. Both answer through onHealth
+  workout: 1,     // (json, or '' when none is running): {title, start, last, restUntil, next: [{exercise, set, plan, ok, reps, rest}], nudge, minutes}. Time the rest,
+                  // keep the workout visible, and remind the person to log a set where the platform can
+  takeLogged: 0,  // -> JSON array of sets logged outside the app, [{at, said}], removing them
   country: 0,     // -> two-letter country code or ''
   crash: 0,       // -> last crash text or null
 };

@@ -18,14 +18,18 @@ async def main():
     c=await b.new_context(viewport=dict(width=384,height=780),device_scale_factor=2,permissions=['camera'],locale='en-AU',timezone_id='Australia/Brisbane',accept_downloads=True)
     async def api(r):
       if r.request.method=='OPTIONS': return await r.fulfill(status=200,headers={'access-control-allow-origin':'*','access-control-allow-headers':'*'})
+      
+      if r.request.method=='GET': return await r.fulfill(status=200,headers={'access-control-allow-origin':'*'},json=dict(data=[dict(id='claude-haiku-5-5',display_name='Claude Haiku 5.5')]))
       j=r.request.post_data_json; seen.append((r.request.headers,j)); plan='ideas' in j['output_config']['format']['schema']['properties']
       o=dict(summary='You need protein.',foods_seen=['eggs'],problem='',ideas=[dict(title='Egg Scramble',portions=['3 eggs'],how='Scramble.',why='Quick protein.',to_buy=[],energy_kcal=300,protein_g=24,carbs_g=2,fat_g=21,fibre_g=0)]) if plan else dict(meal_name='Weet-Bix Stack',description='Four Weet-Bix',items=[item],meal_photo=1,creatine_g=None,problem='')
       await r.fulfill(status=200,headers={'access-control-allow-origin':'*'},json=dict(stop_reason='end_turn',usage={},content=[dict(type='text',text=json.dumps(o))]))
     await c.route('https://api.anthropic.com/**',api)
     g=await c.new_page(); E=[]
     def hook(g): g.on('pageerror',lambda e:E.append('page '+str(e))); g.on('console',lambda m:E.append(m.text) if m.type=='error' else None)
-    hook(g); await g.goto(U); await g.wait_for_selector('text=Your aim'); await g.click('text=Skip'); await g.wait_for_selector('text=Set up')
-    await g.fill('input[type=password]','sk-ant-secret123'); await g.click('text=Save key'); await g.fill('#protein_g','150'); await g.fill('#energy_kcal','2800'); await g.click('h1')
+    hook(g); await g.goto(U); await g.wait_for_selector('text=Your aim'); await g.click('text=Skip'); await g.click('text=Add an AI service'); await g.fill('#protein_g','150'); await g.fill('#energy_kcal','2800'); await g.press('#energy_kcal','Tab'); await g.click('.sheet .lk >> nth=0'); await g.click('.choice >> text=Anthropic >> nth=0')
+    await g.fill('input[type=password]','sk-ant-secret123'); await g.click('text=Connect'); await g.wait_for_selector('text=Key saved')
+    # each sheet is one step back
+    await g.go_back(); await g.wait_for_timeout(100); assert await g.locator('.sheet').count()==2; await g.go_back(); await g.wait_for_timeout(100); assert await g.locator('.sheet').count()==1; await g.go_back(); await g.wait_for_timeout(100); assert not await g.locator('.sheet').count() and g.url==U
     await g.click('[data-tab=camera]'); await until(g,"document.querySelector('#video').videoWidth>0"); await g.wait_for_timeout(300)
     await g.click('#shutter'); await until(g,"!document.querySelector('#shutter').disabled"); await g.click('#shutter'); await until(g,"document.querySelectorAll('#thumbs img').length==2")
     await g.fill('#cnote','I ate 4'); await g.screenshot(path='test/w1.png'); await g.click('#clog')
@@ -41,24 +45,31 @@ async def main():
     await g.click('.meal >> text=Weet-Bix Stack'); await g.wait_for_selector('.sheet'); await g.go_back(); await g.wait_for_timeout(100); assert not await g.locator('.sheet').count() and g.url==U
     await g.click('.meal >> text=Weet-Bix Stack'); await g.click('.sheet [aria-label=Back]'); await g.wait_for_timeout(150); assert not await g.locator('.sheet').count(); assert not await g.evaluate('!!(history.state&&history.state.sheet)')
     # ideas
-    await g.click('text=What should I eat? >> visible=true'); await g.wait_for_timeout(200); assert await g.inner_text('#clog')=='Ask'; await g.click('#clog'); await g.wait_for_selector('.sheet >> text=Egg Scramble'); await g.click('text=I ate this'); await g.go_back()
+    await g.click('text=What should I eat? >> visible=true'); await g.wait_for_timeout(200); assert await g.inner_text('#clog')=='Ask'; await g.click('#clog'); await g.wait_for_selector('.sheet >> text=Egg Scramble'); await g.click('text=I ate this'); await g.wait_for_selector('#ctag >> text=Egg Scramble'); assert await g.is_enabled('#clog'); await g.screenshot(path='test/w4.png'); await g.click('#clog'); await g.wait_for_selector('.meal >> text=Egg Scramble')
     # offline reload: opens on camera, diary kept, photos still show
     srv.shutdown(); srv.server_close(); await g.reload(); await until(g,"document.querySelector('#video').videoWidth>0"); await g.click('[data-tab=feed]'); await g.wait_for_selector('text=Egg Scramble'); await g.wait_for_timeout(500); a=await pics(); assert a and all(a),a; await g.screenshot(path='test/w3.png'); print('offline ok')
     # second tab sees changes
     k=await c.new_page(); hook(k); await k.goto(U+'?open=diary'); await k.wait_for_selector('.creatine'); await k.click('.creatine'); await k.wait_for_timeout(100); await g.click('[data-tab=diary]'); assert await g.is_visible('text=5 g taken'); await k.close()
-    await g.fill('#kg','81.2'); await g.press('#kg','Enter'); await g.wait_for_timeout(50); assert await g.is_visible('text=81.2 kg today')
+    await g.click('.morning'); await g.fill('#kg','81.2'); await g.click('text=Save check-in'); await g.wait_for_timeout(100); assert await g.is_visible('text=81.2 kg')
     # export, wipe, restore
-    await g.click('[data-tab=goals]')
-    async with g.expect_download() as d: await g.click('text=Export everything')
-    f=await (await d.value).path(); x=json.load(open(f)); assert len(x['days'])==1 and x['weight'] and 'sk-ant' not in json.dumps(x); shutil.copy(f,'/tmp/e.json')
+    await g.click('[aria-label=Settings]')
+    async with g.expect_download() as d: await g.click('text=Make a backup')
+    f=await (await d.value).path(); x=json.load(open(f)); assert len(x['days'])==1 and x['body']['days'] and 'sk-ant' not in json.dumps(x); shutil.copy(f,'/tmp/e.json')
     c2=await b.new_context(service_workers='allow'); 
     s2=http.server.ThreadingHTTPServer(('127.0.0.1',8766),functools.partial(H,directory=W)); threading.Thread(target=s2.serve_forever,daemon=True).start()
-    q=await c2.new_page(); hook(q); await q.goto('http://127.0.0.1:8766/servings/'); await q.click('text=Skip'); await q.wait_for_selector('text=Set up'); await q.fill('input[type=password]','sk-ant-x'); await q.click('text=Save key'); await q.set_input_files('#fjson','/tmp/e.json'); await q.wait_for_selector('text=Restored 2 entries and 1 weigh-in')
+    q=await c2.new_page(); hook(q); await q.goto('http://127.0.0.1:8766/servings/'); await q.click('text=Skip'); await q.wait_for_selector('text=Add an AI service'); await q.set_input_files('#fjson','/tmp/e.json'); await q.wait_for_selector('text=Restored 2 entries and 1 check-in')
     # camera refused
-    c3=await b.new_context(); r=await c3.new_page(); await r.goto('http://127.0.0.1:8766/servings/'); await r.click('text=Skip'); await r.wait_for_selector('text=Set up'); await r.evaluate("()=>{navigator.mediaDevices.getUserMedia=()=>Promise.reject(Object.assign(new Error('x'),{name:'NotAllowedError'}))}"); await r.click('[data-tab=camera]'); await r.wait_for_selector('text=Camera access is off')
+    c3=await b.new_context(); r=await c3.new_page(); await r.goto('http://127.0.0.1:8766/servings/'); await r.click('text=Skip'); await r.evaluate("()=>{navigator.mediaDevices.getUserMedia=()=>Promise.reject(Object.assign(new Error('x'),{name:'NotAllowedError'}))}"); await r.click('[data-tab=camera]'); await r.wait_for_selector('text=Camera access is off')
+    async with g.expect_download() as d: await g.click('text=Export to Excel')
+    import openpyxl; wb=openpyxl.load_workbook(open(await (await d.value).path(),'rb')); assert 'Foods' in wb.sheetnames and wb['Foods'].max_row>=3
+    # a 1.x key, saved before services existed, still works, and a key is never sent to another address
+    await g.evaluate("async()=>{const v=await tx('vault','readonly',s=>s.get('key:anthropic'));await tx('vault','readwrite',s=>{s.delete('key:anthropic');s.put({iv:v.iv,data:v.data},'key')})}"); assert await g.evaluate("apiKey('anthropic','https://api.anthropic.com')")=='sk-ant-secret123'
+    assert 'different address' in await g.evaluate("apiKey('anthropic','https://evil.example').catch(e=>e.message)")
+    # a workout survives a reload and opens straight back up
+    await g.click('[data-tab=train]'); await g.click('text=Start an empty workout'); await g.click('text=Add exercises'); await g.click('.ex >> nth=3'); await g.click('text=Add 1 exercise'); await g.wait_for_timeout(100); await g.reload(); await g.wait_for_selector('.live .block'); await g.click('text=Discard workout'); await g.click('text=Tap again to confirm')
     for w,hh in((320,568),(384,780),(1024,1366)):
       await g.set_viewport_size(dict(width=w,height=hh))
-      for t in('diary','stats','goals','camera'): await g.click(f'[data-tab={t}]'); await g.wait_for_timeout(60); assert await g.evaluate('document.documentElement.scrollWidth')<=w,(w,t)
+      for t in('diary','train','feed','stats','camera'): await g.click(f'[data-tab={t}]'); await g.wait_for_timeout(60); assert await g.evaluate('document.documentElement.scrollWidth')<=w,(w,t)
     # installable
     cdp=await c2.new_cdp_session(q); m=await cdp.send('Page.getAppManifest'); print('manifest errors',m['errors']); print('install',(await cdp.send('Page.getInstallabilityErrors')))
     print('errors',E); print('crash',await g.evaluate('Native.crash()'))
